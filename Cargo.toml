@@ -1,0 +1,23 @@
+[package]
+name = "async-starter"
+version = "0.0.1"
+publish = false # WIP. Set to true, or comment/delete for release
+edition = "2024"
+
+[lints.rust]
+unsafe_code = "forbid"
+# unused = { level = "allow", priority = -1 } # For exploratory dev.
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
+[dependencies]
+# -- Async
+tokio = { version = "1", features = ["macros", "rt"] }
