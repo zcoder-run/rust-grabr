@@ -1,6 +1,5 @@
-use crate::git_command::GitWorkspace;
-use crate::manifest::{GitSelection, RetrievalMetadata, SourceBinding};
-use crate::selection::ContentPath;
+use super::command::GitWorkspace;
+use crate::engine::{GitSelection, RetrievalMetadata, SourceBinding, ContentPath};
 use crate::{Error, ResourceKind, Result, WebStrategy};
 use percent_encoding::percent_decode_str;
 use std::collections::BTreeMap;
@@ -93,9 +92,9 @@ pub(crate) fn resolve(location: GitLocation, deadline: Option<Instant>) -> Resul
 	workspace.initialize(oid_len)?;
 	let mut commits = BTreeMap::new();
 	let resolved = resolve_candidates(&location.request, &candidates, |candidate| {
-		if !commits.contains_key(&candidate.object) {
-			let commit = workspace.fetch_commit(remote, &candidate.object)?;
-			commits.insert(candidate.object, commit);
+		if let std::collections::btree_map::Entry::Vacant(entry) = commits.entry(candidate.object) {
+			let commit = workspace.fetch_commit(remote, candidate.object)?;
+			entry.insert(commit);
 		}
 		let Some(commit) = commits.get(candidate.object).and_then(Option::as_deref) else {
 			return if candidate.advertised { Err(Error::GitRetrievalFailed) } else { Ok(Probe::MissingRevision) };
@@ -393,7 +392,7 @@ pub(crate) fn is_oid(value: &str) -> bool {
 // region:    --- Tests
 
 #[cfg(test)]
-#[path = "git-source-tests.rs"]
+#[path = "source-tests.rs"]
 mod tests;
 
 // endregion: --- Tests

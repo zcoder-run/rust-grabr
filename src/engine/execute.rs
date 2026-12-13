@@ -1,8 +1,8 @@
-use crate::destination::Destination;
-use crate::manifest::{RetrievalMetadata, SourceBinding};
-use crate::operation::{Content, Operation, SourceFile, StagedBatch};
-use crate::publication;
-use crate::selection::ContentPath;
+use super::destination::Destination;
+use super::operation::{Content, Operation, SourceFile, StagedBatch};
+use super::selection::ContentPath;
+use super::sync::publication;
+use super::sync::{RetrievalMetadata, SourceBinding};
 use crate::{Error, FetchOptions, FetchResult, ResourceKind, Result};
 use std::io::Read;
 use std::sync::Arc;

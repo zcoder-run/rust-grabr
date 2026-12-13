@@ -1,8 +1,8 @@
-use crate::destination::{Destination, LocalSource, is_redirect};
-use crate::execution::{Discovery, FetchTarget, execute};
-use crate::manifest::{RetrievalMetadata, SourceBinding};
-use crate::operation::{Content, Operation, SourceFile};
-use crate::selection::ContentPath;
+use crate::engine::{Destination, LocalSource, is_redirect};
+use crate::engine::{Discovery, FetchTarget, execute};
+use crate::engine::{RetrievalMetadata, SourceBinding};
+use crate::engine::{Content, Operation, SourceFile};
+use crate::engine::ContentPath;
 use crate::{Error, FetchLocalParams, FetchResult, ResourceKind, Result};
 use simple_fs::{SPath, current_dir};
 use std::fs::{self, File, Metadata};

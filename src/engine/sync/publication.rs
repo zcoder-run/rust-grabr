@@ -1,11 +1,11 @@
-use crate::destination::{Destination, PUBLICATION_PREFIX, is_redirect, sync_directory, validate_target_names};
-use crate::manifest::{
+use super::super::destination::{Destination, PUBLICATION_PREFIX, is_redirect, sync_directory, validate_target_names};
+use super::manifest::{
 	ManagedFile, Manifest, RetrievalMetadata, SourceBinding, deserialize_path, serialize_path, state_io,
 	state_json_error, write_state,
 };
-use crate::operation::{Operation, StagedBatch, StagedPayload};
-use crate::selection::ContentPath;
-use crate::sync::{Action, Fingerprint, Observation, PlannedFile, fingerprint, observe, plan};
+use super::super::operation::{Operation, StagedBatch, StagedPayload};
+use super::super::selection::ContentPath;
+use super::decisions::{Action, Fingerprint, Observation, PlannedFile, fingerprint, observe, plan};
 use crate::{Error, FetchedFile, Result};
 use serde::{Deserialize, Serialize};
 use simple_fs::SPath;

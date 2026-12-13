@@ -4,12 +4,12 @@
 
 `grabr` is an asynchronous Rust library that fetches content into a local directory. Repeating the same fetch synchronizes the destination with the current source. There is no separate synchronization API, daemon, or public client object.
 
-| Entry point                               | Supported input                          | Result kind                          |
-| ----------------------------------------- | ---------------------------------------- | ------------------------------------ |
-| [`fetch_local`](../../src/fetch-local.rs) | Regular file or directory                | `LocalFile`, `LocalDir`              |
-| [`fetch_web`](../../src/fetch-web.rs)     | One HTTP(S) response                     | `WebPage`, `WebFile`                 |
-| [`fetch_web`](../../src/fetch-web.rs)     | HTTP(S) Git repository, subtree, or file | `GitRepo`, `GitTree`, `GitFile`      |
-| [`fetch_s3`](../../src/fetch-s3.rs)       | Reserved S3 parameters                   | Not implemented; panics when awaited |
+| Entry point                                 | Supported input                          | Result kind                          |
+| ------------------------------------------- | ---------------------------------------- | ------------------------------------ |
+| [`fetch_local`](../../src/fetch/local.rs)   | Regular file or directory                | `LocalFile`, `LocalDir`              |
+| [`fetch_web`](../../src/fetch/web/entry.rs) | One HTTP(S) response                     | `WebPage`, `WebFile`                 |
+| [`fetch_web`](../../src/fetch/web/entry.rs) | HTTP(S) Git repository, subtree, or file | `GitRepo`, `GitTree`, `GitFile`      |
+| [`fetch_s3`](../../src/fetch/s3.rs)         | Reserved S3 parameters                   | Not implemented; panics when awaited |
 
 Callers use source-specific constructors and consuming builders, optionally sharing a `FetchOptions` value. Paths use `simple_fs::SPath`. Successful calls return a `FetchResult` with ordered destination-relative file outcomes and statistics. A conflict preserves local content and is reported alongside independent changes. Invalid configuration, incomplete retrieval, unsafe paths, invalid state, and publication failures return `Error` instead.
 
@@ -59,7 +59,7 @@ flowchart TD
 - **execute**: runs source preparation and discovery on blocking workers, recovers pending publication before discovery, and assembles the final report.
 - **Operation**: compiles filters, tracks the deadline and size budget, and coordinates bounded staging workers.
 - **Destination**: resolves paths and holds the nonblocking OS lease. The preparation callback acquires it before recovery, independently of the chosen state root.
-- **publication**: invokes the read-only planner in `src/sync.rs`, validates the batch, and applies eligible actions. The same module handles recovery before staging.
+- **publication**: `src/engine/sync/publication.rs` invokes the read-only planner in `src/engine/sync/decisions.rs`, validates the batch, and applies eligible actions. It also handles recovery before staging.
 
 The discovery contract is a complete list of validated `ContentPath` entries, each with a reader input and optional exact size. `Discovery` also carries retrieval metadata, optional cache work, and any payload bytes already read for an unselected resource. An error is not an empty listing. `Operation` applies selection and charges exact sizes before staging; unknown-size streams share the remaining budget. Publication receives staged sizes, BLAKE3 hashes, and materialized payloads rather than source-specific readers.
 
@@ -129,16 +129,16 @@ HTTP ownership binds to the normalized **requested** URL, not the redirect targe
 
 ### Key Files
 
-| Responsibility            | Files                                                                                                                                                                                                                                                                                          |
-| ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Public surface            | [`src/lib.rs`](../../src/lib.rs) reexports the API and keeps the engine private. [`src/config.rs`](../../src/config.rs), [`src/fetch_result.rs`](../../src/fetch_result.rs), and [`src/error.rs`](../../src/error.rs) define caller-facing types.                                              |
-| Entry points              | [`src/fetch-local.rs`](../../src/fetch-local.rs), [`src/fetch-web.rs`](../../src/fetch-web.rs), and [`src/fetch-s3.rs`](../../src/fetch-s3.rs).                                                                                                                                                |
-| Shared execution          | [`src/execution.rs`](../../src/execution.rs) defines adapter contracts and orchestration. [`src/operation.rs`](../../src/operation.rs) owns budgets, worker scheduling, staging, and accounting.                                                                                               |
-| Path safety and filtering | [`src/selection.rs`](../../src/selection.rs) validates source-relative names, detects source path collisions, and compiles filters. [`src/destination.rs`](../../src/destination.rs) handles filesystem checks, destination leases, and state locations.                                       |
-| Ownership and publication | [`src/manifest.rs`](../../src/manifest.rs) validates and persists bindings and baselines. [`src/sync.rs`](../../src/sync.rs) hashes destination files and plans actions. [`src/publication.rs`](../../src/publication.rs) applies and recovers transitions.                                    |
-| HTTP support              | [`src/http-response.rs`](../../src/http-response.rs) classifies and names responses. [`src/http-cache.rs`](../../src/http-cache.rs) handles validators and reusable bodies.                                                                                                                    |
-| Git support               | [`src/git-source.rs`](../../src/git-source.rs) resolves locators, refs, and paths. [`src/git-command.rs`](../../src/git-command.rs) isolates subprocesses. [`src/git-content.rs`](../../src/git-content.rs) lists and opens pinned blobs.                                                      |
-| Contract coverage         | `tests/tests-cross-source.rs` exercises public synchronization across local, HTTP, and Git. [`src/publication-tests.rs`](../../src/publication-tests.rs) covers interrupted publication, and [`src/destination-tests.rs`](../../src/destination-tests.rs) covers coordination and path checks. |
+| Responsibility            | Files                                                                                                                                                                                                                                                                                                                         |
+| ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Public surface            | [`src/lib.rs`](../../src/lib.rs) reexports the API. [`src/types/mod.rs`](../../src/types/mod.rs), [`src/types/config.rs`](../../src/types/config.rs), [`src/types/error.rs`](../../src/types/error.rs), and [`src/types/result.rs`](../../src/types/result.rs) define caller-facing types.                                    |
+| Entry points              | [`src/fetch/local.rs`](../../src/fetch/local.rs), [`src/fetch/web/entry.rs`](../../src/fetch/web/entry.rs), and [`src/fetch/s3.rs`](../../src/fetch/s3.rs).                                                                                                                                                                   |
+| Shared execution          | [`src/engine/execute.rs`](../../src/engine/execute.rs) defines adapter contracts and orchestration. [`src/engine/operation.rs`](../../src/engine/operation.rs) owns budgets, worker scheduling, staging, and accounting.                                                                                                      |
+| Path safety and filtering | [`src/engine/selection.rs`](../../src/engine/selection.rs) validates source-relative names, detects collisions, and compiles filters. [`src/engine/destination.rs`](../../src/engine/destination.rs) resolves paths, coordinates destinations, and validates targets.                                                         |
+| Ownership and publication | [`src/engine/sync/manifest.rs`](../../src/engine/sync/manifest.rs) persists ownership. [`src/engine/sync/decisions.rs`](../../src/engine/sync/decisions.rs) plans actions. [`src/engine/sync/publication.rs`](../../src/engine/sync/publication.rs) applies and recovers transitions.                                         |
+| HTTP support              | [`src/fetch/web/http/retrieve.rs`](../../src/fetch/web/http/retrieve.rs) performs requests and streaming. [`src/fetch/web/http/response.rs`](../../src/fetch/web/http/response.rs) classifies and names responses. [`src/fetch/web/http/cache.rs`](../../src/fetch/web/http/cache.rs) handles validators and reusable bodies. |
+| Git support               | [`src/fetch/web/git/source.rs`](../../src/fetch/web/git/source.rs) resolves locators, refs, and paths. [`src/fetch/web/git/command.rs`](../../src/fetch/web/git/command.rs) isolates subprocesses. [`src/fetch/web/git/content.rs`](../../src/fetch/web/git/content.rs) lists and opens pinned blobs.                         |
+| Contract coverage         | `tests/tests-cross-source.rs` exercises public synchronization across local, HTTP, and Git. Engine unit tests cover destination coordination and publication recovery.                                                                                                                                                        |
 
 ## Design Considerations
 

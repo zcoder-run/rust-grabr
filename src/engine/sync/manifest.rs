@@ -1,5 +1,5 @@
-use crate::destination::{Destination, is_redirect, sync_directory, validate_target_names};
-use crate::selection::{ContentPath, check_path_collisions};
+use super::super::destination::{Destination, is_redirect, sync_directory, validate_target_names};
+use super::super::selection::{ContentPath, check_path_collisions};
 use crate::{Error, Result};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use simple_fs::SPath;

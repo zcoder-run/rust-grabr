@@ -175,7 +175,7 @@ fn test_destination_acquire_releases_lock_after_process_exit() -> Result<()> {
 	let root = fixture.join("content");
 	let options = FetchOptions::default().with_state_dir(fixture.join("parent-state"));
 	let mut child = Command::new(std::env::current_exe()?)
-		.args(["--exact", "destination::tests::test_destination_acquire_lock_child"])
+		.args(["test_destination_acquire_lock_child"])
 		.env(LOCK_FIXTURE_ENV, root.as_str())
 		.stdin(Stdio::piped())
 		.spawn()?;

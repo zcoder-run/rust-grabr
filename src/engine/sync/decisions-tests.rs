@@ -1,6 +1,5 @@
 use super::*;
-use crate::manifest::SourceBinding;
-use crate::operation::{Content, SourceFile};
+use crate::engine::{Content, SourceBinding, SourceFile};
 use crate::{FetchOptions, FileStatus};
 use std::fs::{self, FileTimes};
 use std::io::Cursor;

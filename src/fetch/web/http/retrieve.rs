@@ -1,63 +1,26 @@
-use crate::destination::Destination;
-use crate::execution::{CacheStaged, Discovery, FetchTarget, execute};
-use crate::git_content::{self, GitBlob};
-use crate::git_source::{self, ResolvedGit};
-use crate::http_cache::{CacheKey, CacheRecord, Validator};
-use crate::http_response::{filename, media_is_html, prefix_is_html, single_header};
-use crate::manifest::{RetrievalMetadata, SourceBinding};
-use crate::operation::{Content, Operation, SourceFile, read_error};
-use crate::selection::ContentPath;
-use crate::{Error, FetchResult, FetchWebParams, ResourceKind, Result, WebStrategy};
+use crate::engine::{CacheStaged, Discovery, FetchTarget, Operation};
+use super::{CacheKey, CacheRecord, Validator};
+use super::{filename, media_is_html, prefix_is_html, single_header};
+use crate::engine::{Content, ContentPath, RetrievalMetadata, SourceBinding, SourceFile, read_error};
+use crate::{Error, ResourceKind, Result};
 use bytes::{Buf, Bytes};
 use reqwest::header::{ACCEPT_ENCODING, CONTENT_DISPOSITION, CONTENT_ENCODING, CONTENT_RANGE, LOCATION};
 use reqwest::{Client, Response, StatusCode};
-use simple_fs::SPath;
 use std::fs::File;
-use std::io::{self, Chain, Cursor, Read};
+use std::io::{self, Cursor, Read};
 use std::time::{Duration, Instant};
 use tokio::runtime::Handle;
 use url::Url;
 
-const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
-const READ_TIMEOUT: Duration = Duration::from_secs(15);
-const MAX_REDIRECTS: usize = 8;
-const PREFIX_LIMIT: u64 = 8 * 1024;
-
-/// Fetches and synchronizes an HTTP(S) resource or Git selection without transforming its bytes.
-///
-/// Run this future on Tokio with I/O and time enabled. Git retrieval requires `git`
-/// on `PATH`; use [`WebStrategy::Http`] to download a Git provider's web page instead.
-pub async fn fetch_web(params: FetchWebParams) -> Result<FetchResult> {
-	let FetchWebParams { url, dest_dir, options, strategy } = params;
-	let runtime = Handle::current();
-	execute(
-		options,
-		move |operation| prepare(operation, &url, &dest_dir, strategy),
-		move |operation, target, input| match input {
-			WebInput::Http(input) => discover(operation, target, input, &runtime),
-			WebInput::Git(input) => Ok(git_content::discover(operation, input)?.map(Body::Git)),
-		},
-		open,
-	).await
-}
-
-// region:    --- Support
-
-enum WebInput {
-	Http(HttpInput),
-	Git(ResolvedGit),
-}
-
-struct HttpInput {
+pub(in crate::fetch::web) struct HttpInput {
 	url: Url,
 	auth: Option<(String, String)>,
 	key: CacheKey,
 }
 
-enum Body {
+pub(in crate::fetch::web) enum HttpBody {
 	Cached(File),
-	Remote(Box<Chain<Cursor<Vec<u8>>, NetworkReader>>),
-	Git(GitBlob),
+	Remote(Box<dyn Read + Send>),
 }
 
 struct NetworkReader {
@@ -67,52 +30,49 @@ struct NetworkReader {
 	deadline: Option<Instant>,
 }
 
-fn prepare(operation: &Operation, raw: &str, dest_dir: &SPath, strategy: WebStrategy) -> Result<(FetchTarget, WebInput)> {
-	let invalid = || Error::InvalidConfiguration("expected an HTTP(S) source URL with a host".into());
-	let mut url = Url::parse(raw).map_err(|_| invalid())?;
-	if !is_web_url(&url) {
-		return Err(invalid());
-	}
-	if let Some(location) = git_source::detect(&url, strategy)? {
-		let git = git_source::resolve(location, operation.deadline())?;
-		let target = git_content::target(operation, dest_dir, &git)?;
-		return Ok((target, WebInput::Git(git)));
-	}
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+const READ_TIMEOUT: Duration = Duration::from_secs(15);
+const MAX_REDIRECTS: usize = 8;
+const PREFIX_LIMIT: u64 = 8 * 1024;
 
+pub(in crate::fetch::web) fn prepare(mut url: Url) -> Result<(HttpInput, SourceBinding, String)> {
 	url.set_fragment(None);
 	let binding = SourceBinding::http(url.as_str())?;
 	let key = CacheKey::for_url(&url);
 	let auth = if has_credentials(&url) {
 		let decode = |value: &str| {
-			percent_encoding::percent_decode_str(value).decode_utf8().map(|value| value.into_owned()).map_err(|_| invalid())
+			percent_encoding::percent_decode_str(value).decode_utf8().map(|value| value.into_owned()).map_err(|_| {
+				Error::InvalidConfiguration("expected an HTTP(S) source URL with a host".into())
+			})
 		};
 		Some((decode(url.username())?, decode(url.password().unwrap_or_default())?))
 	} else {
 		None
 	};
-	url.set_password(None).map_err(|_| invalid())?;
-	url.set_username("").map_err(|_| invalid())?;
+	url.set_password(None).map_err(|_| Error::InvalidConfiguration("expected an HTTP(S) source URL with a host".into()))?;
+	url.set_username("").map_err(|_| Error::InvalidConfiguration("expected an HTTP(S) source URL with a host".into()))?;
 	let source = format!("{}{}", url.origin().ascii_serialization(), url.path());
-	let destination = Destination::acquire(dest_dir, &operation.options, None)?;
-	let target = FetchTarget { destination, binding, source, kind: ResourceKind::WebFile };
-	Ok((target, WebInput::Http(HttpInput { url, auth, key })))
+	Ok((HttpInput { url, auth, key }, binding, source))
 }
 
-fn open(body: Body) -> Result<Content<Box<dyn Read>>> {
+pub(in crate::fetch::web) fn is_web_url(url: &Url) -> bool {
+	matches!(url.scheme(), "http" | "https") && url.has_host()
+}
+
+pub(in crate::fetch::web) fn open(body: HttpBody) -> Result<Content<Box<dyn Read>>> {
 	let (reader, transferred): (Box<dyn Read>, bool) = match body {
-		Body::Cached(file) => (Box::new(file), false),
-		Body::Remote(reader) => (reader, true),
-		Body::Git(blob) => (Box::new(blob.open()?), true),
+		HttpBody::Cached(file) => (Box::new(file), false),
+		HttpBody::Remote(reader) => (reader, true),
 	};
 	Ok(Content::Read { reader, transferred })
 }
 
-fn discover(
+pub(in crate::fetch::web) fn discover(
 	operation: &Operation,
 	target: &mut FetchTarget,
 	input: HttpInput,
 	runtime: &Handle,
-) -> Result<Discovery<Body>> {
+) -> Result<Discovery<HttpBody>> {
 	let client = Client::builder()
 		.redirect(reqwest::redirect::Policy::none())
 		.referer(false)
@@ -136,7 +96,7 @@ fn discover(
 			&& let Some(file) = record.open_verified(&target.destination, operation)?
 		{
 			target.kind = web_kind(record.html);
-			return Ok(discovery(record.path, Some(record.size), Body::Cached(file), 0, None));
+			return Ok(discovery(record.path, Some(record.size), HttpBody::Cached(file), 0, None));
 		}
 		drop(response);
 		(response, conditional) = runtime.block_on(send(operation, &client, &input, None))?;
@@ -197,17 +157,17 @@ fn discover(
 	}
 
 	target.kind = web_kind(html);
-	let body = Body::Remote(Box::new(Read::chain(Cursor::new(prefix), stream)));
+	let body = HttpBody::Remote(Box::new(Read::chain(Cursor::new(prefix), stream)));
 	Ok(discovery(path, exact_size, body, unselected_bytes, cache_staged))
 }
 
 fn discovery(
 	path: ContentPath,
 	exact_size: Option<u64>,
-	body: Body,
+	body: HttpBody,
 	unselected_bytes_transferred: u64,
 	cache_staged: Option<CacheStaged>,
-) -> Discovery<Body> {
+) -> Discovery<HttpBody> {
 	Discovery {
 		files: vec![(path, SourceFile { exact_size, value: body })],
 		retrieval: RetrievalMetadata::None,
@@ -292,12 +252,6 @@ fn web_kind(html: bool) -> ResourceKind {
 	if html { ResourceKind::WebPage } else { ResourceKind::WebFile }
 }
 
-fn is_web_url(url: &Url) -> bool {
-	matches!(url.scheme(), "http" | "https") && url.has_host()
-}
-
 fn has_credentials(url: &Url) -> bool {
 	!url.username().is_empty() || url.password().is_some()
 }
-
-// endregion: --- Support

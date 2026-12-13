@@ -1,7 +1,5 @@
 use super::*;
-use crate::execution::execute;
-use crate::manifest::{GitSelection, SourceBinding};
-use crate::operation::Content;
+use crate::engine::{execute, Content, GitSelection, SourceBinding};
 use crate::{FetchOptions, FetchResult, FileStatus};
 use std::fs;
 use tempfile::{Builder, TempDir};

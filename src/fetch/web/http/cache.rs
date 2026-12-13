@@ -1,9 +1,9 @@
 use crate::Result;
-use crate::destination::{Destination, is_redirect, validate_target_names};
-use crate::http_response::{media_is_html, single_header};
-use crate::manifest::{deserialize_path, serialize_path, write_state};
-use crate::operation::{Operation, StagedFile};
-use crate::selection::ContentPath;
+use crate::engine::{
+	deserialize_path, is_redirect, serialize_path, validate_target_names, write_state, ContentPath, Destination,
+	Operation, StagedFile,
+};
+use super::{media_is_html, single_header};
 use reqwest::RequestBuilder;
 use reqwest::header::{
 	CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_TYPE, ETAG, HeaderMap, HeaderName, HeaderValue, IF_MODIFIED_SINCE,

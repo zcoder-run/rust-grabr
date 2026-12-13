@@ -3,6 +3,11 @@ name = "grabr"
 version = "0.0.1"
 publish = false # WIP. Set to true, or comment/delete for release
 edition = "2024"
+repository = "https://github.com/zcoder-run/rust-grabr"
+license = "MIT OR Apache-2.0"
+keywords = ["fetcher","utilties"]
+authors = ["Jeremy Chone"]
+
 
 [lib]
 doctest = false
@@ -23,7 +28,7 @@ debug = false
 
 [dependencies]
 # -- Async
-tokio = { version = "1", features = ["rt", "time"] }
+tokio = { version = "1", features = ["full"] }
 # -- HTTP
 bytes = "1"
 httpdate = "1"

@@ -1,4 +1,4 @@
-use crate::selection::ContentPath;
+use super::selection::ContentPath;
 use crate::{Error, FetchOptions, Result};
 use simple_fs::{SPath, current_dir};
 use std::collections::BTreeMap;

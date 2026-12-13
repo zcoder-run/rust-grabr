@@ -1,6 +1,5 @@
 use crate::Result;
-use crate::destination::validate_target_names;
-use crate::selection::ContentPath;
+use crate::engine::{validate_target_names, ContentPath};
 use percent_encoding::percent_decode_str;
 use reqwest::header::{AsHeaderName, CONTENT_TYPE, HeaderMap};
 use url::Url;

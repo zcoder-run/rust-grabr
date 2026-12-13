@@ -1,10 +1,6 @@
-use crate::destination::Destination;
-use crate::execution::{Discovery, FetchTarget};
-use crate::git_command::GitWorkspace;
-use crate::git_source::{ResolvedGit, is_oid};
-use crate::manifest::RetrievalMetadata;
-use crate::operation::{Operation, SourceFile};
-use crate::selection::ContentPath;
+use crate::engine::{Destination, Discovery, FetchTarget, Operation, RetrievalMetadata, SourceFile, ContentPath};
+use super::command::GitWorkspace;
+use super::source::{is_oid, ResolvedGit};
 use crate::{Error, ResourceKind, Result};
 use simple_fs::SPath;
 use std::fs::File;
@@ -121,7 +117,7 @@ fn is_git_metadata(component: &str) -> bool {
 // region:    --- Tests
 
 #[cfg(test)]
-#[path = "git-content-tests.rs"]
+#[path = "content-tests.rs"]
 mod tests;
 
 // endregion: --- Tests

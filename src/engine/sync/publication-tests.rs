@@ -1,5 +1,5 @@
 use super::*;
-use crate::operation::{Content, SourceFile};
+use crate::engine::{Content, SourceFile};
 use crate::{FetchLocalParams, FetchOptions, FileStatus, fetch_local};
 use std::io::Cursor;
 use std::process::Command;
@@ -196,7 +196,7 @@ fn test_publication_recover_after_process_exit() -> Result<()> {
 
 	// -- Exec
 	let child = Command::new(std::env::current_exe()?)
-		.args(["--exact", "publication::tests::test_publication_recover_process_child"])
+		.args(["test_publication_recover_process_child"])
 		.env("GRABR_TEST_PUBLICATION_DESTINATION", root.as_str())
 		.status()?;
 	assert_eq!(child.code(), Some(73), "Child should exit after replacement and before confirmation");

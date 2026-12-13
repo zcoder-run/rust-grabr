@@ -1,8 +1,8 @@
-use crate::destination::{Destination, TargetKind, validate_target_names};
-use crate::fetch_result::FileOutcome;
-use crate::manifest::{ManagedFile, Manifest};
-use crate::operation::{Operation, StagedBatch, StagedFile};
-use crate::selection::{ContentPath, check_path_collisions};
+use super::super::destination::{Destination, TargetKind, validate_target_names};
+use super::super::operation::{Operation, StagedBatch, StagedFile};
+use super::super::selection::{ContentPath, check_path_collisions};
+use super::manifest::{ManagedFile, Manifest};
+use crate::types::FileOutcome;
 use crate::{ConflictReason, Error, FetchedFile, Result};
 use simple_fs::SPath;
 use std::collections::BTreeMap;
@@ -62,7 +62,12 @@ pub(crate) fn plan<'a>(
 		operation.check_deadline()?;
 		candidates.entry(baseline.path.as_path().as_str()).or_default().baseline = Some(baseline);
 	}
-	validate_target_names(candidates.values().filter_map(Candidate::path).filter(|path| operation.selection.matches(path)))?;
+	validate_target_names(
+		candidates
+			.values()
+			.filter_map(Candidate::path)
+			.filter(|path| operation.selection.matches(path)),
+	)?;
 
 	let mut actions = Vec::new();
 	let mut next_baseline = Vec::new();
@@ -91,7 +96,13 @@ pub(crate) fn plan<'a>(
 			}
 			Action::Prune | Action::Retire => {}
 		}
-		actions.push(PlannedFile { path, source: candidate.source, baseline: candidate.baseline, observed, action });
+		actions.push(PlannedFile {
+			path,
+			source: candidate.source,
+			baseline: candidate.baseline,
+			observed,
+			action,
+		});
 	}
 
 	// Excluded and conflicting entries still own their names in the projected manifest.
@@ -108,7 +119,9 @@ pub(crate) fn observe(operation: &Operation, destination: &Destination, path: &C
 	let observed = match destination.inspect(path)? {
 		TargetKind::Missing => Observation::Missing,
 		TargetKind::Incompatible => Observation::Incompatible,
-		TargetKind::RegularFile => Observation::Regular(fingerprint(operation, &destination.root.join(path.as_path().as_str()))?),
+		TargetKind::RegularFile => {
+			Observation::Regular(fingerprint(operation, &destination.root.join(path.as_path().as_str()))?)
+		}
 	};
 	operation.check_deadline()?;
 	Ok(observed)
@@ -127,7 +140,10 @@ impl PlannedFile<'_> {
 			Action::Retire => return None,
 			Action::Conflict(reason) => FileOutcome::Conflict(reason),
 		};
-		let size = self.source.map(|source| source.logical_size).or_else(|| self.baseline.map(|baseline| baseline.size))?;
+		let size = self
+			.source
+			.map(|source| source.logical_size)
+			.or_else(|| self.baseline.map(|baseline| baseline.size))?;
 		Some(FetchedFile::from_outcome(self.path.as_path().clone(), size, outcome))
 	}
 }
@@ -137,14 +153,20 @@ impl PlannedFile<'_> {
 /// Verified source content
 impl From<&StagedFile> for Fingerprint {
 	fn from(file: &StagedFile) -> Self {
-		Self { size: file.logical_size, hash: file.hash }
+		Self {
+			size: file.logical_size,
+			hash: file.hash,
+		}
 	}
 }
 
 /// Installed baseline content
 impl From<&ManagedFile> for Fingerprint {
 	fn from(file: &ManagedFile) -> Self {
-		Self { size: file.size, hash: file.hash }
+		Self {
+			size: file.size,
+			hash: file.hash,
+		}
 	}
 }
 
@@ -161,7 +183,9 @@ struct Candidate<'a> {
 /// Relative path shared by the candidate's source and baseline
 impl<'a> Candidate<'a> {
 	fn path(&self) -> Option<&'a ContentPath> {
-		self.source.map(|source| &source.path).or_else(|| self.baseline.map(|baseline| &baseline.path))
+		self.source
+			.map(|source| &source.path)
+			.or_else(|| self.baseline.map(|baseline| &baseline.path))
 	}
 }
 
@@ -185,18 +209,29 @@ fn decide(
 		(Some(source), None) if adopt && source == current => Action::Adopt,
 		(Some(_), None) | (None, None) => Action::Conflict(UnmanagedDestination),
 		(Some(source), Some(baseline)) if source == current => {
-			if baseline == current { Action::Unchanged } else { Action::Reconcile }
+			if baseline == current {
+				Action::Unchanged
+			} else {
+				Action::Reconcile
+			}
 		}
 		(Some(_), Some(baseline)) if baseline == current => Action::Update,
 		(None, Some(baseline)) if baseline == current => {
-			if prune { Action::Prune } else { Action::Retain }
+			if prune {
+				Action::Prune
+			} else {
+				Action::Retain
+			}
 		}
 		(_, Some(_)) => Action::Conflict(LocallyModified),
 	}
 }
 
 pub(crate) fn fingerprint(operation: &Operation, path: &SPath) -> Result<Fingerprint> {
-	let filesystem = |source| Error::Filesystem { path: path.clone(), source };
+	let filesystem = |source| Error::Filesystem {
+		path: path.clone(),
+		source,
+	};
 	let changed = || filesystem(io::Error::other("destination changed during content verification"));
 	let mut file = File::open(path.as_std_path()).map_err(filesystem)?;
 	let before = file.metadata().map_err(filesystem)?;
@@ -228,7 +263,10 @@ pub(crate) fn fingerprint(operation: &Operation, path: &SPath) -> Result<Fingerp
 	if size != before.len() || size != after.len() || before.modified().ok() != after.modified().ok() {
 		return Err(changed());
 	}
-	Ok(Fingerprint { size, hash: hash.finalize() })
+	Ok(Fingerprint {
+		size,
+		hash: hash.finalize(),
+	})
 }
 
 // endregion: --- Support
@@ -236,7 +274,7 @@ pub(crate) fn fingerprint(operation: &Operation, path: &SPath) -> Result<Fingerp
 // region:    --- Tests
 
 #[cfg(test)]
-#[path = "sync-tests.rs"]
+#[path = "decisions-tests.rs"]
 mod tests;
 
 // endregion: --- Tests

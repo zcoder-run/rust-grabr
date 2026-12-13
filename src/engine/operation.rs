@@ -1,5 +1,5 @@
-use crate::destination::Destination;
-use crate::selection::{ContentPath, Selection};
+use super::destination::Destination;
+use super::selection::{ContentPath, Selection};
 use crate::{Error, FetchOptions, Result};
 use simple_fs::SPath;
 use std::fs::{self, OpenOptions};

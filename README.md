@@ -1,0 +1,49 @@
+# grabr
+
+`grabr` is an asynchronous Rust library for fetching content into local directories and synchronizing repeat fetches without silently overwriting local changes.
+
+## Example
+
+Inside an async function returning `grabr::Result<()>`:
+
+Use `fetch_web` for an HTTP resource or a supported Git URL. The example explicitly selects Git retrieval for a repository tree.
+
+```rust
+use grabr::{fetch_local, fetch_web, FetchLocalParams, FetchWebParams, WebStrategy};
+
+async fn mirror_docs() -> grabr::Result<()> {
+    let result = fetch_local(FetchLocalParams::new("./docs", "./vendor/docs")).await?;
+    println!("Changes made: {}", result.has_changes());
+    Ok(())
+}
+
+async fn fetch_web_examples() -> grabr::Result<()> {
+    let page = fetch_web(FetchWebParams::new(
+        "https://example.com/guide.html",
+        "./vendor/guide",
+    ))
+    .await?;
+    let git_tree = fetch_web(
+        FetchWebParams::new(
+            "https://github.com/rust-lang/book/tree/main/src",
+            "./vendor/book-src",
+        )
+        .with_strategy(WebStrategy::Git),
+    )
+    .await?;
+
+    println!("HTTP changes made: {}", page.has_changes());
+    println!("Git changes made: {}", git_tree.has_changes());
+    Ok(())
+}
+```
+
+## Sources
+
+- `fetch_local` copies a local file or directory.
+- `fetch_web` retrieves one HTTP(S) resource or a supported Git repository, tree, or file.
+- `fetch_s3` is reserved but unimplemented, and panics when awaited.
+
+Run fetches on Tokio. HTTP requires runtime I/O and time; configuring an operation timeout also requires Tokio time. Git retrieval requires the `git` executable on `PATH`.
+
+Repeated fetches synchronize selected paths. Local edits are preserved and reported as conflicts. Adoption and pruning are opt-in.
