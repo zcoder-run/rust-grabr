@@ -1,0 +1,157 @@
+# grabr Overall Code Design
+
+## Intent
+
+`grabr` is an asynchronous Rust library that fetches content into a local directory. Repeating the same fetch synchronizes the destination with the current source. There is no separate synchronization API, daemon, or public client object.
+
+| Entry point                               | Supported input                          | Result kind                          |
+| ----------------------------------------- | ---------------------------------------- | ------------------------------------ |
+| [`fetch_local`](../../src/fetch-local.rs) | Regular file or directory                | `LocalFile`, `LocalDir`              |
+| [`fetch_web`](../../src/fetch-web.rs)     | One HTTP(S) response                     | `WebPage`, `WebFile`                 |
+| [`fetch_web`](../../src/fetch-web.rs)     | HTTP(S) Git repository, subtree, or file | `GitRepo`, `GitTree`, `GitFile`      |
+| [`fetch_s3`](../../src/fetch-s3.rs)       | Reserved S3 parameters                   | Not implemented; panics when awaited |
+
+Callers use source-specific constructors and consuming builders, optionally sharing a `FetchOptions` value. Paths use `simple_fs::SPath`. Successful calls return a `FetchResult` with ordered destination-relative file outcomes and statistics. A conflict preserves local content and is reported alongside independent changes. Invalid configuration, incomplete retrieval, unsafe paths, invalid state, and publication failures return `Error` instead.
+
+This document describes the code as implemented. The intended behavior and implementation history are tracked separately in `goal.md` and `plan.md` in the workbench.
+
+## Code Design
+
+### System Overview
+
+**Goal:** show what runs during a fetch and which external resources it uses.
+
+```mermaid
+flowchart LR
+  origin[Remote origin]
+  local[Local source]
+  storage[(Sync storage)]
+  caller -->|async API| grabr
+  grabr -->|HTTP| origin
+  grabr -->|subprocess| git
+  git -->|Git protocol| origin
+  local -->|file bytes| grabr
+  grabr -->|files and JSON| storage
+```
+
+- **caller**: drives the fetch future on Tokio. Web retrieval requires I/O and time enabled; local retrieval with an operation timeout requires time enabled.
+- **grabr**: interprets the source, selects and stages content, and synchronizes the destination in the caller's process.
+- **Remote origin**: serves a single HTTP(S) resource or an HTTP(S) Git repository.
+- **git**: runs only for Git retrieval. The executable must be on `PATH`; commands use isolated configuration and a disposable bare object database.
+- **Local source**: supplies file bytes and filesystem metadata without rewriting the source.
+- **Sync storage**: includes published files, separate state and staging, and destination coordination records.
+
+### grabr Execution
+
+**Goal:** show how the public entry points converge on one synchronization pipeline.
+
+```mermaid
+flowchart TD
+  fetch_local -->|adapter callbacks| execute
+  fetch_web -->|adapter callbacks| execute
+  execute -->|fetch options| Operation
+  execute -->|destination lease| Destination
+  execute -->|staged batch| publication
+```
+
+- **fetch_local**: resolves a local file or directory, validates source overlap, and checks source observations around discovery and reads.
+- **fetch_web**: dispatches to HTTP or Git. Both adapters supply the same discovery contract.
+- **execute**: runs source preparation and discovery on blocking workers, recovers pending publication before discovery, and assembles the final report.
+- **Operation**: compiles filters, tracks the deadline and size budget, and coordinates bounded staging workers.
+- **Destination**: resolves paths and holds the nonblocking OS lease. The preparation callback acquires it before recovery, independently of the chosen state root.
+- **publication**: invokes the read-only planner in `src/sync.rs`, validates the batch, and applies eligible actions. The same module handles recovery before staging.
+
+The discovery contract is a complete list of validated `ContentPath` entries, each with a reader input and optional exact size. `Discovery` also carries retrieval metadata, optional cache work, and any payload bytes already read for an unselected resource. An error is not an empty listing. `Operation` applies selection and charges exact sizes before staging; unknown-size streams share the remaining budget. Publication receives staged sizes, BLAKE3 hashes, and materialized payloads rather than source-specific readers.
+
+### Sync Storage Records
+
+**Goal:** show how durable ownership, pending publication, and disposable HTTP data relate to a destination.
+
+```mermaid
+erDiagram
+  Destination ||--o| Manifest : owns
+  Manifest ||--o{ ManagedFile : records
+  Destination ||--o| Intent : journals
+  Destination ||--o| CacheRecord : caches
+  CacheRecord ||--o| Payload : verifies
+```
+
+- **Destination**: scopes records to one destination identity within the chosen state root.
+- **Manifest**: `manifest.json` contains version, destination identity, source binding, retrieval metadata, and managed files.
+- **ManagedFile**: records the relative path, last accepted size, and BLAKE3 hash.
+- **Intent**: `publication.json` records one pending path transition, including before and after ownership and, for installation, a temporary name token.
+- **CacheRecord**: `http-cache.json` holds validators, requested and effective URL digests, and the expected name, classification, size, and hash of the body.
+- **Payload**: `http-cache-body` is reusable only after verification; losing it does not change ownership.
+
+The default state root is `.grabr` beside the resolved destination. Its identity is derived from the destination name. `with_state_dir` uses an identity derived from the absolute resolved destination path and does not migrate ownership. The sibling `.grabr-coordination` directory holds registration and lock files independently of either layout. Registrations reserve destination scopes; only the manifest records file ownership.
+
+### Publication and Recovery
+
+**Goal:** show what is recorded before a file changes and what a later fetch checks after interruption.
+
+```mermaid
+sequenceDiagram
+  participant execute
+  participant publication
+  participant state as Sync state
+  participant target as Target files
+  execute->>publication: Recover under lease
+  publication->>state: Load manifest and intent
+  opt Pending intent
+    publication->>target: Inspect target and witness when needed
+    publication->>state: Confirm proven change or clear unapplied intent
+  end
+  execute->>publication: Publish complete staged batch
+  loop Each planned ownership transition
+    publication->>state: Record intent
+    publication->>target: Revalidate and apply if needed
+    publication->>state: Confirm ownership
+    publication->>state: Clear intent after cleanup
+  end
+```
+
+- **execute**: runs recovery before discovery and sends a batch to publication only after selection and staging succeed.
+- **publication**: validates all action paths and required payloads before starting new publication. It stops with an error if recovery evidence is uncertain.
+- **Sync state**: replaces individual JSON records through synchronized temporary files. An unchanged manifest is not rewritten.
+- **Target files**: additions use a no-clobber hard link; updates rename a completed temporary sibling into place. A hard-link witness distinguishes an installed file from a different file with identical bytes during recovery.
+
+Recovery does not replay a target replacement or deletion. It can confirm a transition supported by the manifest and filesystem evidence, clean up an unapplied intent, or return `UncertainPublication`. If a later action fails, earlier confirmed files are not rolled back.
+
+### Source Adapter Contracts
+
+| Adapter | Discovery and path mapping                                                                                                                                                                                                                                                    | Retrieval and reuse                                                                                                                                                                                                                                    |
+| ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Local   | A single file uses its filename. Directory paths are relative to the requested root. Explicit symlink sources are rejected; symlink entries encountered while walking are skipped.                                                                                            | Reads regular files and checks observed metadata before opening and at EOF. This does not provide a filesystem snapshot.                                                                                                                               |
+| HTTP    | `Auto` uses ordinary HTTP unless Git detection succeeds. `Http` forces HTTP. Safe `Content-Disposition` filenames take precedence over final URL names and fallbacks. Media type or a bounded prefix determines HTML classification.                                          | Streams untransformed response bytes. Redirects are bounded and cannot downgrade HTTPS to HTTP. A conditional hit can reuse a verified cached body; missing or corrupt cache content triggers an unconditional retry.                                  |
+| Git     | `Auto` recognizes supported GitHub and GitLab shapes and explicit `.git` URLs. `Git` requires Git retrieval. The resolver uses advertised refs and checks candidate paths, rejecting ambiguity. Output is relative to the selected tree or uses the selected file's basename. | Reads regular blobs from one pinned commit without checkout, hooks, or submodule initialization. Symlinks and submodules are skipped in tree listings; they are not valid single-file selections. The object database is reused only within one fetch. |
+
+HTTP ownership binds to the normalized **requested** URL, not the redirect target. Git ownership binds to the repository, selection kind, and content root, not the branch, tag, or resolved commit. Local ownership binds to the resolved source path and kind. Remote binding digests do not persist raw URLs; the HTTP result source omits credentials, query, and fragment. A different binding is rejected when applicable durable state exists.
+
+### Key Files
+
+| Responsibility            | Files                                                                                                                                                                                                                                                                                          |
+| ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Public surface            | [`src/lib.rs`](../../src/lib.rs) reexports the API and keeps the engine private. [`src/config.rs`](../../src/config.rs), [`src/fetch_result.rs`](../../src/fetch_result.rs), and [`src/error.rs`](../../src/error.rs) define caller-facing types.                                              |
+| Entry points              | [`src/fetch-local.rs`](../../src/fetch-local.rs), [`src/fetch-web.rs`](../../src/fetch-web.rs), and [`src/fetch-s3.rs`](../../src/fetch-s3.rs).                                                                                                                                                |
+| Shared execution          | [`src/execution.rs`](../../src/execution.rs) defines adapter contracts and orchestration. [`src/operation.rs`](../../src/operation.rs) owns budgets, worker scheduling, staging, and accounting.                                                                                               |
+| Path safety and filtering | [`src/selection.rs`](../../src/selection.rs) validates source-relative names, detects source path collisions, and compiles filters. [`src/destination.rs`](../../src/destination.rs) handles filesystem checks, destination leases, and state locations.                                       |
+| Ownership and publication | [`src/manifest.rs`](../../src/manifest.rs) validates and persists bindings and baselines. [`src/sync.rs`](../../src/sync.rs) hashes destination files and plans actions. [`src/publication.rs`](../../src/publication.rs) applies and recovers transitions.                                    |
+| HTTP support              | [`src/http-response.rs`](../../src/http-response.rs) classifies and names responses. [`src/http-cache.rs`](../../src/http-cache.rs) handles validators and reusable bodies.                                                                                                                    |
+| Git support               | [`src/git-source.rs`](../../src/git-source.rs) resolves locators, refs, and paths. [`src/git-command.rs`](../../src/git-command.rs) isolates subprocesses. [`src/git-content.rs`](../../src/git-content.rs) lists and opens pinned blobs.                                                      |
+| Contract coverage         | `tests/tests-cross-source.rs` exercises public synchronization across local, HTTP, and Git. [`src/publication-tests.rs`](../../src/publication-tests.rs) covers interrupted publication, and [`src/destination-tests.rs`](../../src/destination-tests.rs) covers coordination and path checks. |
+
+## Design Considerations
+
+- **Ownership is separate from equality.** Unmanaged files are preserved even when identical unless `adopt_existing` is enabled. A managed file that already matches upstream can reconcile its baseline without being rewritten. Differing local edits are conflicts; missing selected files are restored as `Added`.
+
+- **Pruning requires proof of removal.** A previously managed file must still match the current filters and its installed hash, and complete discovery must confirm it is absent upstream. Without `prune`, it is retained. Excluded paths keep their ownership records; a managed upstream removal already missing locally retires without a file result.
+
+- **Selection limits are not transfer quotas.** `*` stays within one path segment, `**` spans directory levels, and exclusions, including `!` in includes, take precedence. File and logical byte limits apply after filtering, including unchanged and conflicting files. `bytes_transferred` counts source payload reads, including local reads and selected Git blobs, not Git packs, protocol overhead, cache reuse, or destination verification.
+
+- **The operation deadline is cooperative.** A caller-supplied timeout covers discovery through publication, but in-flight blocking work may finish later at a safe checkpoint. HTTP uses independent connection and read timeouts. Git commands have bounded execution time and use low-speed checks for transport.
+
+- **Disk and memory costs differ by source.** Staging streams payloads to disk and keeps listing metadata in memory. Git also buffers capped command metadata, can download objects outside the selected subtree, and uses temporary files for blob extraction. Publication validates staged payloads and verifies the final copy; neither the logical byte limit nor reported transfer bytes measure peak disk usage.
+
+- **Filesystem safety has explicit boundaries.** The lease coordinates `grabr` operations, not external editors or directory renames. Path and byte rechecks narrow races but do not pin directories or provide an atomic snapshot. Use trusted local directories and a filesystem that supports locks, hard links, and rename replacement. A custom state root does not remove the need for sibling coordination beside the destination.
+
+- **Retrieval is not a sandbox or content processor.** Applications that accept untrusted URLs must apply their own outbound network policy. Git accepts HTTP(S) only, rejects embedded credentials and query parameters, does not follow redirects, and does not prompt for credentials. The library does not crawl pages, render JavaScript, transform content, extract archives, merge conflicts, or synchronize in both directions.
