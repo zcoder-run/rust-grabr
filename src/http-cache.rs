@@ -1,0 +1,233 @@
+use crate::Result;
+use crate::destination::{Destination, is_redirect, validate_target_names};
+use crate::http_response::{media_is_html, single_header};
+use crate::manifest::{deserialize_path, serialize_path, write_state};
+use crate::operation::{Operation, StagedFile};
+use crate::selection::ContentPath;
+use reqwest::RequestBuilder;
+use reqwest::header::{
+	CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_TYPE, ETAG, HeaderMap, HeaderName, HeaderValue, IF_MODIFIED_SINCE,
+	IF_NONE_MATCH, LAST_MODIFIED, VARY,
+};
+use serde::{Deserialize, Serialize};
+use simple_fs::SPath;
+use std::fs::{self, File};
+use std::io::{Read, Seek};
+use tempfile::TempDir;
+use url::Url;
+
+const RECORD: &str = "http-cache.json";
+const BODY: &str = "http-cache-body";
+const VERSION: u32 = 1;
+
+/// Disposable metadata, bound to both the requested resource and the effective request URL.
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct CacheRecord {
+	version: u32,
+	requested: CacheKey,
+	effective: CacheKey,
+	pub(crate) validator: Validator,
+	pub(crate) html: bool,
+
+	#[serde(serialize_with = "serialize_path", deserialize_with = "deserialize_path")]
+	pub(crate) path: ContentPath,
+
+	pub(crate) size: u64,
+	hash: String,
+}
+
+#[derive(Deserialize, Serialize, PartialEq, Eq)]
+#[serde(transparent)]
+pub(crate) struct CacheKey(String);
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Validator {
+	ETag(String),
+	LastModified(String),
+}
+
+/// Construction
+impl CacheKey {
+	pub(crate) fn for_url(url: &Url) -> Self {
+		let mut hash = blake3::Hasher::new_derive_key("grabr HTTP cache URL v1");
+		hash.update(url.as_str().as_bytes());
+		Self(hash.finalize().to_hex().to_string())
+	}
+}
+
+/// Cache access under the destination lease
+impl CacheRecord {
+	pub(crate) fn load(destination: &Destination, key: &CacheKey) -> Option<Self> {
+		let dir = destination.checked_state_dir().ok()?;
+		let file = regular_file(&dir.join(RECORD))?;
+		if file.metadata().ok()?.len() > 64 * 1024 {
+			return None;
+		}
+		let record: Self = serde_json::from_reader(std::io::BufReader::new(file.take(64 * 1024))).ok()?;
+		if record.version != VERSION || record.requested != *key || !record.validator.valid() {
+			return None;
+		}
+		validate_target_names([&record.path]).ok()?;
+		blake3::Hash::from_hex(&record.hash).ok()?;
+		blake3::Hash::from_hex(&record.effective.0).ok()?;
+		Some(record)
+	}
+
+	pub(crate) fn applies_to(&self, url: &Url) -> bool {
+		self.effective == CacheKey::for_url(url)
+	}
+
+	pub(crate) fn accepts_not_modified(&self, headers: &HeaderMap) -> bool {
+		cacheable(headers)
+			&& !headers.contains_key(CONTENT_DISPOSITION)
+			&& (!headers.contains_key(CONTENT_TYPE) || media_is_html(headers) == Some(self.html))
+			&& (!headers.contains_key(self.validator.response_header())
+				|| single_header(headers, self.validator.response_header()) == Some(self.validator.value()))
+	}
+
+	pub(crate) fn open_verified(&self, destination: &Destination, operation: &Operation) -> Result<Option<File>> {
+		operation.check_deadline()?;
+		let dir = destination.checked_state_dir()?;
+		let Some(mut file) = regular_file(&dir.join(BODY)) else {
+			return Ok(None);
+		};
+		if file.metadata().map(|meta| meta.len()).ok() != Some(self.size) {
+			return Ok(None);
+		}
+
+		let mut hash = blake3::Hasher::new();
+		let mut buffer = [0; 32 * 1024];
+		let mut remaining = self.size;
+		loop {
+			operation.check_deadline()?;
+			match file.read(&mut buffer) {
+				Ok(0) => break,
+				Ok(count) => {
+					let Some(left) = remaining.checked_sub(count as u64) else {
+						return Ok(None);
+					};
+					remaining = left;
+					hash.update(&buffer[..count]);
+				}
+				Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+				Err(_) => return Ok(None),
+			}
+		}
+		if remaining != 0 || hash.finalize().to_hex().as_str() != self.hash || file.rewind().is_err() {
+			return Ok(None);
+		}
+		Ok(Some(file))
+	}
+
+	pub(crate) fn store(
+		destination: &Destination,
+		requested: CacheKey,
+		effective: CacheKey,
+		validator: Validator,
+		html: bool,
+		file: &StagedFile,
+	) {
+		let record = Self {
+			version: VERSION,
+			requested,
+			effective,
+			validator,
+			html,
+			path: file.path.clone(),
+			size: file.logical_size,
+			hash: file.hash.to_hex().to_string(),
+		};
+		// A crash between the two replacements leaves a cache miss, not an ownership change.
+		let _ = (|| -> Result<()> {
+			let Some(payload) = &file.payload else {
+				return Ok(());
+			};
+			let dir = destination.checked_state_dir()?;
+			let workspace = TempDir::new_in(dir.as_std_path())?;
+			let temporary = SPath::from_std_path(workspace.path()).map_err(crate::Error::custom_from_err)?.join(BODY);
+			fs::hard_link(payload.path.as_std_path(), temporary.as_std_path())?;
+			fs::rename(temporary.as_std_path(), dir.join(BODY).as_std_path())?;
+			write_state(destination, RECORD, &record)
+		})();
+	}
+
+	pub(crate) fn invalidate(destination: &Destination) {
+		if let Ok(dir) = destination.checked_state_dir() {
+			let _ = fs::remove_file(dir.join(RECORD).as_std_path());
+			let _ = fs::remove_file(dir.join(BODY).as_std_path());
+		}
+	}
+}
+
+/// HTTP validator selection and use
+impl Validator {
+	pub(crate) fn from_response(headers: &HeaderMap) -> Option<Self> {
+		if !cacheable(headers) {
+			return None;
+		}
+		single_header(headers, ETAG).map(|value| Self::ETag(value.to_owned())).filter(Self::valid)
+			.or_else(|| single_header(headers, LAST_MODIFIED)
+				.map(|value| Self::LastModified(value.to_owned())).filter(Self::valid))
+	}
+
+	pub(crate) fn apply(&self, request: RequestBuilder) -> RequestBuilder {
+		let name = match self {
+			Self::ETag(_) => IF_NONE_MATCH,
+			Self::LastModified(_) => IF_MODIFIED_SINCE,
+		};
+		request.header(name, self.value())
+	}
+}
+
+// region:    --- Support
+
+/// Validator syntax and header mapping
+impl Validator {
+	fn valid(&self) -> bool {
+		if self.value().len() > 4096 || HeaderValue::from_str(self.value()).is_err() {
+			return false;
+		}
+		match self {
+			Self::ETag(value) => {
+				let quoted = value.strip_prefix("W/").unwrap_or(value);
+				quoted.strip_prefix('"').and_then(|tag| tag.strip_suffix('"')).is_some_and(|tag| {
+					tag.bytes().all(|byte| byte == b'!' || (b'#'..=b'~').contains(&byte))
+				})
+			}
+			Self::LastModified(value) => httpdate::parse_http_date(value).is_ok(),
+		}
+	}
+
+	fn value(&self) -> &str {
+		match self {
+			Self::ETag(value) | Self::LastModified(value) => value,
+		}
+	}
+
+	fn response_header(&self) -> HeaderName {
+		match self {
+			Self::ETag(_) => ETAG,
+			Self::LastModified(_) => LAST_MODIFIED,
+		}
+	}
+}
+
+fn cacheable(headers: &HeaderMap) -> bool {
+	!headers.get_all(CACHE_CONTROL).iter().any(|value| {
+		value.to_str().map_or(true, |value| value.split(',').any(|item| item.trim().eq_ignore_ascii_case("no-store")))
+	}) && !headers.get_all(VARY).iter().any(|value| {
+		value.to_str().map_or(true, |value| value.split(',').any(|item| item.trim() == "*"))
+	})
+}
+
+fn regular_file(path: &SPath) -> Option<File> {
+	let metadata = fs::symlink_metadata(path.as_std_path()).ok()?;
+	if !metadata.is_file() || is_redirect(&metadata) {
+		return None;
+	}
+	File::open(path.as_std_path()).ok()
+}
+
+// endregion: --- Support
