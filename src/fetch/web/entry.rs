@@ -12,16 +12,18 @@ use url::Url;
 
 /// Fetches and synchronizes an HTTP(S) resource or Git selection without transforming its bytes.
 ///
+/// HTTP walks in-scope links from HTML by default. Set the link depth to zero for single-resource retrieval.
+///
 /// Run this future on Tokio with I/O and time enabled. Git retrieval requires `git`
 /// on `PATH`; use [`WebStrategy::Http`] to download a Git provider's web page instead.
 pub async fn fetch_web(params: FetchWebParams) -> Result<FetchResult> {
-	let FetchWebParams { url, dest_dir, options, strategy } = params;
+	let FetchWebParams { url, dest_dir, options, strategy, max_link_depth } = params;
 	let runtime = Handle::current();
 	execute(
 		options,
 		move |operation| prepare(operation, &url, &dest_dir, strategy),
 		move |operation, target, input| match input {
-			WebInput::Http(input) => http::discover(operation, target, input, &runtime)
+			WebInput::Http(input) => http::discover(operation, target, input, &runtime, max_link_depth)
 				.map(|discovery| discovery.map(Body::Http)),
 			WebInput::Git(input) => Ok(git_adapter::discover(operation, input)?.map(Body::Git)),
 		},

@@ -37,7 +37,7 @@ pub(crate) struct CacheRecord {
 	hash: String,
 }
 
-#[derive(Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(transparent)]
 pub(crate) struct CacheKey(String);
 
@@ -50,6 +50,10 @@ pub(crate) enum Validator {
 
 /// Construction
 impl CacheKey {
+	pub(super) fn for_url_with_binding(key: &Self) -> Self {
+		key.clone()
+	}
+
 	pub(crate) fn for_url(url: &Url) -> Self {
 		let mut hash = blake3::Hasher::new_derive_key("grabr HTTP cache URL v1");
 		hash.update(url.as_str().as_bytes());

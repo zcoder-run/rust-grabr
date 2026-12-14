@@ -87,7 +87,7 @@ fn safe_name(raw: &str) -> Option<ContentPath> {
 	Some(path)
 }
 
-fn decode_utf8(raw: &str) -> Option<String> {
+pub(super) fn decode_utf8(raw: &str) -> Option<String> {
 	for (index, _) in raw.match_indices('%') {
 		let digits = raw.as_bytes().get(index + 1..index + 3)?;
 		if !digits.iter().all(u8::is_ascii_hexdigit) {

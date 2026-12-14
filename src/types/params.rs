@@ -33,6 +33,9 @@ pub struct FetchWebParams {
     pub dest_dir: SPath,
     pub options: FetchOptions,
     pub strategy: WebStrategy,
+
+    /// Maximum HTTP link depth from the starting resource. Defaults to 100; zero disables walking.
+    pub max_link_depth: usize,
 }
 
 /// Configuration reserved for future S3 retrieval.
@@ -79,6 +82,7 @@ impl FetchWebParams {
             dest_dir: dest_dir.into(),
             options: FetchOptions::default(),
             strategy: WebStrategy::default(),
+            max_link_depth: 100,
         }
     }
 }
@@ -181,6 +185,12 @@ impl FetchOptions {
 impl FetchWebParams {
     pub fn with_strategy(mut self, strategy: WebStrategy) -> Self {
         self.strategy = strategy;
+        self
+    }
+
+    /// Sets the HTTP link depth. Zero fetches only the starting resource. Git ignores this setting.
+    pub fn with_max_link_depth(mut self, max_link_depth: usize) -> Self {
+        self.max_link_depth = max_link_depth;
         self
     }
 }

@@ -41,12 +41,18 @@ async fn fetch_web_examples() -> grabr::Result<()> {
 ## Sources
 
 - `fetch_local` copies a local file or directory.
-- `fetch_web` retrieves one HTTP(S) resource or a supported Git repository, tree, or file.
+- `fetch_web` retrieves an HTTP(S) resource and walks in-scope links from HTML, or retrieves a supported Git repository, tree, or file.
 - `fetch_s3` is reserved but unimplemented, and panics when awaited.
 
 Run fetches on Tokio. HTTP requires runtime I/O and time; configuring an operation timeout also requires Tokio time. Git retrieval requires the `git` executable on `PATH`.
 
+HTTP walks links up to 100 levels from the starting resource by default. This is a depth limit, not a file count. Use `.with_max_link_depth(0)` for single-resource retrieval or `with_max_files` to limit the selected file count. Discovered links must stay on the starting response's effective origin and in its base directory. Fragment variants are deduplicated, and links with queries are skipped. HTML pages inspected for links are limited to 8 MiB; exceeding that limit fails the fetch rather than publishing a partial result.
+
 Repeated fetches synchronize selected paths. Local edits are preserved and reported as conflicts. Adoption and pruning are opt-in.
+
+Linked resources that return HTTP 404 or 410 are skipped. A missing starting resource or any other crawl failure still fails the fetch.
+
+With pruning enabled, a previously managed file can be removed if it has no local changes and is no longer discovered, for example because the link depth changed or a linked resource is now missing.
 
 ## Synchronization storage
 
