@@ -1,8 +1,9 @@
 [package]
 name = "grabr"
 version = "0.0.1"
-publish = false # WIP. Set to true, or comment/delete for release
+# publish = false # WIP. Set to true, or comment/delete for release
 edition = "2024"
+description = "A Rust library for fetching and synchronizing content from web, cloud, and local sources."
 repository = "https://github.com/zcoder-run/rust-grabr"
 license = "MIT OR Apache-2.0"
 keywords = ["fetcher","utilties"]
