@@ -236,13 +236,17 @@ fn finish_discovery(
 
 	let scope = root.url.clone();
 	let mut visited = HashSet::from([without_query(&input.url), without_query(&scope)]);
+	let mut fetched_urls = HashSet::from([scope.clone()]);
+	let mut listed_paths = HashSet::new();
 	let mut pending = VecDeque::new();
 	let mut next = Some((root, 0));
 	let mut selected_count = 0;
 	let mut selected_bytes = 0;
 	while let Some((resource, depth)) = next {
 		operation.check_deadline()?;
-		let selected = operation.selection.matches(&resource.path);
+		// Keep the first breadth-first result for each output path, but inspect distinct pages for links.
+		let first_at_path = listed_paths.insert(resource.path.as_path().as_str().to_owned());
+		let selected = first_at_path && operation.selection.matches(&resource.path);
 		if selected {
 			selected_count += 1;
 			if let Some(limit) = operation.options.max_files
@@ -256,7 +260,9 @@ fn finish_discovery(
 		let url = resource.url.clone();
 		let (path, file, html, unselected_bytes) =
 			collect_resource(operation, resource, selected, inspect, &mut selected_bytes)?;
-		discovery.files.push((path, file));
+		if first_at_path {
+			discovery.files.push((path, file));
+		}
 		discovery.unselected_bytes_transferred = discovery.unselected_bytes_transferred
 			.checked_add(unselected_bytes)
 			.ok_or(Error::AccountingOverflow)?;
@@ -272,11 +278,21 @@ fn finish_discovery(
 			let Some((url, depth)) = pending.pop_front() else {
 				break None;
 			};
+			if fetched_urls.contains(&url) {
+				continue;
+			}
 			let (response, _) = runtime.block_on(send(operation, client, input, None, &url, Some(&scope)))?;
 			if matches!(response.status(), StatusCode::NOT_FOUND | StatusCode::GONE) {
 				continue;
 			}
-			break Some((response_resource(operation, response, runtime, Some(&scope))?, depth));
+			let resource = response_resource(operation, response, runtime, Some(&scope))?;
+			if !fetched_urls.insert(resource.url.clone()) {
+				discovery.unselected_bytes_transferred = discovery.unselected_bytes_transferred
+					.checked_add(resource.prefix_bytes)
+					.ok_or(Error::AccountingOverflow)?;
+				continue;
+			}
+			break Some((resource, depth));
 		};
 	}
 	Ok(discovery)
@@ -579,7 +595,20 @@ mod tests {
 		let missing_output = tempfile::tempdir()?;
 		let dest = output.path().to_str().ok_or("Should be a UTF-8 destination path")?;
 		let missing_dest = missing_output.path().to_str().ok_or("Should be a UTF-8 destination path")?;
-		let server = thread::spawn(move || serve_missing_link_fixture(listener));
+		let server = thread::spawn(move || {
+			serve_fixture(listener, &[
+				(
+					"/docs/",
+					"200 OK",
+					"",
+					r#"<a href="missing.html">Missing</a><a href="gone.html">Gone</a><a href="available.html">Available</a>"#,
+				),
+				("/docs/missing.html", "404 Not Found", "", ""),
+				("/docs/gone.html", "410 Gone", "", ""),
+				("/docs/available.html", "200 OK", "", "<p>Available</p>"),
+				("/docs/missing.html", "404 Not Found", "", ""),
+			])
+		});
 
 		// -- Exec
 		let result = fetch_web(
@@ -595,23 +624,43 @@ mod tests {
 		Ok(())
 	}
 
+	#[tokio::test]
+	async fn test_fetch_web_keeps_first_index_and_walks_distinct_pages() -> Result<()> {
+		// -- Setup & Fixtures
+		let listener = TcpListener::bind("127.0.0.1:0")?;
+		listener.set_nonblocking(true)?;
+		let base = format!("http://{}", listener.local_addr()?);
+		let output = tempfile::tempdir()?;
+		let dest = output.path().to_str().ok_or("Should be a UTF-8 destination path")?;
+		let root = r#"<a href="alias.html">Alias</a><a href="index.html">Explicit index</a>"#;
+		let leaf = "<p>Available</p>";
+		let server = thread::spawn(move || {
+			serve_fixture(listener, &[
+				("/docs/", "200 OK", "", root),
+				("/docs/alias.html", "302 Found", "Location: /docs/\r\n", ""),
+				("/docs/", "200 OK", "", r#"<a href="unexpected.html">Unexpected</a>"#),
+				("/docs/index.html", "200 OK", "", r#"<a href="available.html">Available</a>"#),
+				("/docs/available.html", "200 OK", "", leaf),
+			])
+		});
+
+		// -- Exec
+		fetch_web(FetchWebParams::new(format!("{base}/docs/"), dest)).await?;
+
+		// -- Check
+		let dest = simple_fs::SPath::from(dest);
+		assert_eq!(std::fs::read_to_string(dest.join("index.html").as_str())?, root);
+		assert_eq!(std::fs::read_to_string(dest.join("available.html").as_str())?, leaf);
+		server.join().map_err(|_| "Should finish the HTTP fixture without panicking")??;
+		Ok(())
+	}
+
 	// -- Test Support
 
-	fn serve_missing_link_fixture(listener: TcpListener) -> io::Result<()> {
-		let routes = [
-			(
-				"/docs/",
-				"200 OK",
-				r#"<a href="missing.html">Missing</a><a href="gone.html">Gone</a><a href="available.html">Available</a>"#,
-			),
-			("/docs/missing.html", "404 Not Found", ""),
-			("/docs/gone.html", "410 Gone", ""),
-			("/docs/available.html", "200 OK", "<p>Available</p>"),
-			("/docs/missing.html", "404 Not Found", ""),
-		];
+	fn serve_fixture(listener: TcpListener, routes: &[(&str, &str, &str, &str)]) -> io::Result<()> {
 		let timeout = Duration::from_secs(10);
 		let deadline = Instant::now() + timeout;
-		for (path, status, body) in routes {
+		for &(path, status, headers, body) in routes {
 			let mut stream = loop {
 				match listener.accept() {
 					Ok((stream, _)) => break stream,
@@ -633,7 +682,7 @@ mod tests {
 			}
 			write!(
 				stream,
-				"HTTP/1.1 {status}\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+				"HTTP/1.1 {status}\r\n{headers}Content-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
 				body.len()
 			)?;
 		}
