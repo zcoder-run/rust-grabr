@@ -47,3 +47,9 @@ async fn fetch_web_examples() -> grabr::Result<()> {
 Run fetches on Tokio. HTTP requires runtime I/O and time; configuring an operation timeout also requires Tokio time. Git retrieval requires the `git` executable on `PATH`.
 
 Repeated fetches synchronize selected paths. Local edits are preserved and reported as conflicts. Adoption and pruning are opt-in.
+
+## Synchronization storage
+
+By default, each output directory contains a private `.grabr/` directory. `.grabr/states/` holds ownership records and pending publication journals. `.grabr/.cache/` holds temporary staging data and reusable downloads; it can be removed between fetches without losing ownership. Keep `.grabr/states/` even when clearing the cache.
+
+`with_state_dir` puts both subdirectories under a custom storage root. Destination locks remain in the sibling `.grabr-coordination/` directory.

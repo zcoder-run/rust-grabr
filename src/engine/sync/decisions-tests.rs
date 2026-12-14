@@ -166,7 +166,6 @@ fn fixture(name: &str) -> Result<(TempDir, Arc<Destination>, Manifest)> {
 	let temp = Builder::new().tempdir_in(base.as_std_path())?;
 	let root = SPath::from_std_path(temp.path())?;
 	let destination = Arc::new(Destination::acquire(&root.join("dest"), &FetchOptions::default(), None)?);
-	fs::create_dir(destination.root.as_std_path())?;
 	let source = SourceBinding::local(&destination.root.parent().ok_or("Should have a parent")?.join("source"), true)?;
 	let manifest = Manifest::load(&destination, &source)?;
 	Ok((temp, destination, manifest))

@@ -1,3 +1,6 @@
+#[path = "_test_support/mod.rs"]
+mod test_support;
+
 use grabr::{
 	ConflictReason, Error, FetchLocalParams, FetchOptions, FetchResult, FetchWebParams, FileStatus, ResourceKind,
 	WebStrategy, fetch_local, fetch_web,
@@ -11,7 +14,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
-use tempfile::{Builder, TempDir};
+use tempfile::TempDir;
 use tokio::runtime::{Builder as RuntimeBuilder, Runtime};
 
 type Result<T> = core::result::Result<T, Box<dyn std::error::Error>>;
@@ -36,20 +39,11 @@ fn test_cross_source_http_cache_is_disposable_and_redacted() -> Result<()> {
 	let state = fixture.source.new_sibling("custom-state");
 	let options = FetchOptions::default().with_state_dir(state.clone());
 	let first = fixture.fetch(options.clone())?;
-	let mut state_dirs = fs::read_dir(state.as_std_path())?;
-	let dir = state_dirs.find_map(|entry| match entry {
-		Ok(entry) => match entry.file_type() {
-			Ok(kind) if kind.is_dir() => Some(Ok(entry)),
-			Ok(_) => None,
-			Err(error) => Some(Err(error)),
-		},
-		Err(error) => Some(Err(error)),
-	}).transpose()?.ok_or("Should have a destination state directory")?;
-	let dir = SPath::from_std_path_buf(dir.path())?;
+	let (state_dir, cache_dir) = test_support::storage_dirs(&state)?;
 
 	// -- Exec
 	let cached = fixture.fetch(options.clone())?;
-	fs::remove_file(dir.join("http-cache-body").as_std_path())?;
+	fs::remove_file(cache_dir.join("http-cache-body").as_std_path())?;
 	fs::write(fixture.destination.join("item.txt").as_std_path(), b"own")?;
 	let uncached = fixture.fetch(options)?;
 
@@ -59,8 +53,8 @@ fn test_cross_source_http_cache_is_disposable_and_redacted() -> Result<()> {
 	assert_eq!(uncached.stats.conflicts, 1);
 	assert_eq!(fs::read(fixture.destination.join("item.txt").as_std_path())?, b"own");
 	assert!(!first.source.contains("fixture-secret"));
-	for name in ["manifest.json", "http-cache.json"] {
-		assert!(!simple_fs::read_to_string(dir.join(name))?.contains("fixture-secret"));
+	for path in [state_dir.join("manifest.json"), cache_dir.join("http-cache.json")] {
+		assert!(!simple_fs::read_to_string(path)?.contains("fixture-secret"));
 	}
 	Ok(())
 }
@@ -204,10 +198,7 @@ impl Fixture {
 				_ => return Err("Should be able to run system Git".into()),
 			}
 		}
-		let base = SPath::from("tests-data/.tmp").join("cross-source");
-		simple_fs::ensure_dir(&base)?;
-		let temp = Builder::new().tempdir_in(base.as_std_path())?;
-		let root = SPath::from_std_path(temp.path())?.canonicalize()?;
+		let (temp, root) = test_support::temp_dir("cross-source")?;
 		let source = root.join("source");
 		simple_fs::ensure_dir(&source)?;
 		let destination = root.join("dest");

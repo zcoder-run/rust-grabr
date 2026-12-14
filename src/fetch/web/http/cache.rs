@@ -60,7 +60,7 @@ impl CacheKey {
 /// Cache access under the destination lease
 impl CacheRecord {
 	pub(crate) fn load(destination: &Destination, key: &CacheKey) -> Option<Self> {
-		let dir = destination.checked_state_dir().ok()?;
+		let dir = destination.checked_cache_dir().ok()?;
 		let file = regular_file(&dir.join(RECORD))?;
 		if file.metadata().ok()?.len() > 64 * 1024 {
 			return None;
@@ -89,7 +89,7 @@ impl CacheRecord {
 
 	pub(crate) fn open_verified(&self, destination: &Destination, operation: &Operation) -> Result<Option<File>> {
 		operation.check_deadline()?;
-		let dir = destination.checked_state_dir()?;
+		let dir = destination.checked_cache_dir()?;
 		let Some(mut file) = regular_file(&dir.join(BODY)) else {
 			return Ok(None);
 		};
@@ -144,17 +144,17 @@ impl CacheRecord {
 			let Some(payload) = &file.payload else {
 				return Ok(());
 			};
-			let dir = destination.checked_state_dir()?;
+			let dir = destination.checked_cache_dir()?;
 			let workspace = TempDir::new_in(dir.as_std_path())?;
 			let temporary = SPath::from_std_path(workspace.path()).map_err(crate::Error::custom_from_err)?.join(BODY);
 			fs::hard_link(payload.path.as_std_path(), temporary.as_std_path())?;
 			fs::rename(temporary.as_std_path(), dir.join(BODY).as_std_path())?;
-			write_state(destination, RECORD, &record)
+			write_state(destination, RECORD, &record, Destination::checked_cache_dir)
 		})();
 	}
 
 	pub(crate) fn invalidate(destination: &Destination) {
-		if let Ok(dir) = destination.checked_state_dir() {
+		if let Ok(dir) = destination.checked_cache_dir() {
 			let _ = fs::remove_file(dir.join(RECORD).as_std_path());
 			let _ = fs::remove_file(dir.join(BODY).as_std_path());
 		}

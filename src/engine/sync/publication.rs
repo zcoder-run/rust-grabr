@@ -255,7 +255,7 @@ fn begin(destination: &Destination, intent: &Intent) -> Result<()> {
 			}
 		}
 	}
-	write_state(destination, JOURNAL, intent)
+	write_state(destination, JOURNAL, intent, Destination::checked_state_dir)
 }
 
 fn apply(

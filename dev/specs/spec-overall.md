@@ -39,7 +39,7 @@ flowchart LR
 - **Remote origin**: serves a single HTTP(S) resource or an HTTP(S) Git repository.
 - **git**: runs only for Git retrieval. The executable must be on `PATH`; commands use isolated configuration and a disposable bare object database.
 - **Local source**: supplies file bytes and filesystem metadata without rewriting the source.
-- **Sync storage**: includes published files, separate state and staging, and destination coordination records.
+- **Sync storage**: includes published files, private state and staging inside the destination by default, and sibling destination coordination records.
 
 ### grabr Execution
 
@@ -83,7 +83,9 @@ erDiagram
 - **CacheRecord**: `http-cache.json` holds validators, requested and effective URL digests, and the expected name, classification, size, and hash of the body.
 - **Payload**: `http-cache-body` is reusable only after verification; losing it does not change ownership.
 
-The default state root is `.grabr` beside the resolved destination. Its identity is derived from the destination name. `with_state_dir` uses an identity derived from the absolute resolved destination path and does not migrate ownership. The sibling `.grabr-coordination` directory holds registration and lock files independently of either layout. Registrations reserve destination scopes; only the manifest records file ownership.
+The default storage root is `.grabr` inside the resolved destination. `states/<identity>/` holds the manifest and publication journal; `.cache/<identity>/` holds staging and reusable HTTP data. The default identity is derived from the destination name. `with_state_dir` overrides the storage root, uses an identity derived from the absolute resolved destination path, and does not migrate ownership between configured roots. The sibling `.grabr-coordination` directory still holds registration and lock files independently of the storage root. Registrations reserve destination scopes; only the manifest records file ownership. `.grabr` is reserved in published paths.
+
+On first use of the new layout, a marked legacy state directory for the same identity moves as a unit into `states/` if the new location does not exist. This preserves the manifest and any pending journal together. Old cache and staging files inside a moved directory are not reused. If the rename cannot be performed, the fetch returns a filesystem error without creating a replacement baseline.
 
 ### Publication and Recovery
 

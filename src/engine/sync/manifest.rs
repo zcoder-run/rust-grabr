@@ -95,21 +95,26 @@ impl Manifest {
 			return Ok(false);
 		}
 
-		write_state(destination, FILE_NAME, self)?;
+		write_state(destination, FILE_NAME, self, Destination::checked_state_dir)?;
 		Ok(true)
 	}
 }
 
 /// Persists a state record atomically under the destination lease.
-pub(crate) fn write_state(destination: &Destination, name: &str, value: &impl Serialize) -> Result<()> {
-	let dir = destination.checked_state_dir()?;
+pub(crate) fn write_state(
+	destination: &Destination,
+	name: &str,
+	value: &impl Serialize,
+	checked_dir: impl Fn(&Destination) -> Result<SPath>,
+) -> Result<()> {
+	let dir = checked_dir(destination)?;
 	let path = dir.join(name);
 	let mut temp = NamedTempFile::new_in(dir.as_std_path()).map_err(|err| state_io(&path, err))?;
 	serde_json::to_writer_pretty(temp.as_file_mut(), value)
 		.map_err(|err| state_json_error(&path, err))?;
 	temp.write_all(b"\n").map_err(|err| state_io(&path, err))?;
 	temp.as_file().sync_all().map_err(|err| state_io(&path, err))?;
-	destination.checked_state_dir()?;
+	checked_dir(destination)?;
 	temp.persist(path.as_std_path()).map_err(|err| state_io(&path, err.error))?;
 	sync_directory(&dir).map_err(|err| state_io(&dir, err))
 }

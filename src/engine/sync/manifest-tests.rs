@@ -85,8 +85,7 @@ fn test_manifest_load_distinguishes_missing_state_and_cache_removal() -> Result<
 	let source = SourceBinding::http("https://example.test/report")?;
 	let options = FetchOptions::default();
 	let destination = Destination::acquire(&root, &options, None)?;
-	let cache = destination.state_dir.join("cache");
-	simple_fs::ensure_dir(&cache)?;
+	let cache = destination.checked_cache_dir()?;
 	let payload = cache.join("payload");
 	fs::write(payload.as_std_path(), b"cached")?;
 
@@ -109,6 +108,34 @@ fn test_manifest_load_distinguishes_missing_state_and_cache_removal() -> Result<
 	assert_eq!(after_cache_removal, manifest);
 	assert!(Manifest::load(&isolated, &source)?.files.is_empty());
 	assert_eq!(fs::read(existing.as_std_path())?, b"existing");
+	Ok(())
+}
+
+#[test]
+fn test_manifest_load_preserves_legacy_sibling_state() -> Result<()> {
+	// -- Setup & Fixtures
+	let root = fixture_root("test_manifest_load_preserves_legacy_sibling_state")?;
+	let source = SourceBinding::http("https://example.test/report")?;
+	let options = FetchOptions::default();
+	let destination = Destination::acquire(&root, &options, None)?;
+	let mut manifest = Manifest::load(&destination, &source)?;
+	manifest.files.push(managed("report")?);
+	manifest.save(&destination)?;
+	let legacy_root = root.new_sibling(".grabr");
+	simple_fs::ensure_dir(&legacy_root)?;
+	fs::write(legacy_root.join(".grabr-state-root").as_std_path(), [])?;
+	let legacy_state = legacy_root.join(&destination.identity);
+	fs::rename(destination.state_dir.as_std_path(), legacy_state.as_std_path())?;
+	drop(destination);
+
+	// -- Exec
+	let reopened = Destination::acquire(&root, &options, None)?;
+	let loaded = Manifest::load(&reopened, &source)?;
+
+	// -- Check
+	assert_eq!(loaded, manifest);
+	assert!(!legacy_state.exists());
+	assert!(reopened.state_dir.join(FILE_NAME).is_file());
 	Ok(())
 }
 

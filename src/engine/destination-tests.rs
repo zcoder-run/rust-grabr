@@ -18,19 +18,22 @@ fn test_destination_acquire_resolves_and_preserves_sibling_identity() -> Result<
 	let options = FetchOptions::default();
 
 	// -- Exec
+	assert!(!root.exists());
 	let first = Destination::acquire(&root, &options, None)?;
 	let identity = first.identity.clone();
 	let state = first.state_dir.clone();
-	assert!(!root.exists());
+	assert!(root.is_dir());
+	let cache = first.checked_cache_dir()?;
 	drop(first);
-	simple_fs::ensure_dir(&root)?;
 	fs::rename(original.as_std_path(), moved.as_std_path())?;
 	let next = Destination::acquire(&moved.join("absent/content"), &options, None)?;
 
 	// -- Check
 	assert_eq!(next.root, moved.join("absent/content").canonicalize()?);
 	assert_eq!(next.identity, identity);
-	assert_eq!(state.parent().ok_or("Should have a state root")?.name(), ".grabr");
+	assert_eq!(state, root.join(".grabr/states").join(&identity));
+	assert_eq!(cache, root.join(".grabr/.cache").join(&identity));
+	assert_eq!(next.staging_root()?, next.root.join(".grabr/.cache").join(&identity).join("staging"));
 	assert!(next.state_dir.is_dir());
 	Ok(())
 }
@@ -133,11 +136,13 @@ fn test_destination_validate_targets_rejects_equivalent_prefixes() -> Result<()>
 	];
 	let blocked = ContentPath::from_slash_path("file/child.md")?;
 	let missing = ContentPath::from_slash_path("new/child.md")?;
+	let storage = ContentPath::from_slash_path(".GRABR/states/item")?;
 
 	// -- Exec & Check
 	assert!(matches!(destination.validate_targets(&paths), Err(Error::PathCollision(_))));
 	assert_eq!(destination.inspect(&blocked)?, TargetKind::Incompatible);
 	assert_eq!(destination.inspect(&missing)?, TargetKind::Missing);
+	assert!(matches!(destination.inspect(&storage), Err(Error::UnsafePath(_))));
 	Ok(())
 }
 
@@ -165,6 +170,27 @@ fn test_destination_inspect_rejects_symlinks_but_resolves_parent_aliases() -> Re
 	assert!(matches!(Destination::acquire(&alias, &options, None), Err(Error::UnsafePath(_))));
 	let linked = ContentPath::from_slash_path("redirect/child")?;
 	assert!(matches!(destination.inspect(&linked), Err(Error::UnsafePath(_))));
+	Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn test_destination_acquire_releases_lock_with_duplicate_descriptor() -> Result<()> {
+	// -- Setup & Fixtures
+	let fixture = fixture_dir("test_destination_acquire_releases_lock_with_duplicate_descriptor")?;
+	let root = fixture.join("content");
+	let options = FetchOptions::default();
+	let first = Destination::acquire(&root, &options, None)?;
+	let inherited = first._lock.0.try_clone()?;
+	assert!(matches!(Destination::acquire(&root, &options, None), Err(Error::DestinationBusy(_))));
+
+	// -- Exec
+	drop(first);
+	let reopened = Destination::acquire(&root, &options, None)?;
+
+	// -- Check
+	assert!(reopened.state_dir.is_dir());
+	drop(inherited);
 	Ok(())
 }
 

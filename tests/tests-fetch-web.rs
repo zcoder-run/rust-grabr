@@ -1,10 +1,14 @@
+#[path = "_test_support/mod.rs"]
+mod test_support;
+
 use grabr::{Error, FetchWebParams, FileStatus, ResourceKind, WebStrategy, fetch_web};
 use simple_fs::{SPath, ensure_dir};
 use std::fs;
 use std::io::{self, BufRead, BufReader, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::thread::{self, JoinHandle};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
+use tempfile::TempDir;
 use tokio::runtime::{Builder, Runtime};
 
 type Result<T> = core::result::Result<T, Box<dyn std::error::Error>>;
@@ -12,7 +16,7 @@ type Result<T> = core::result::Result<T, Box<dyn std::error::Error>>;
 #[test]
 fn test_fetch_web_classifies_and_preserves_payloads() -> Result<()> {
 	// -- Setup & Fixtures
-	let (runtime, root) = fixture("test_fetch_web_classifies_and_preserves_payloads")?;
+	let (_temp, runtime, root) = fixture("test_fetch_web_classifies_and_preserves_payloads")?;
 	let cases: &[(&str, &str, &[u8], ResourceKind, &str)] = &[
 		("/docs/", "Content-Type: text/html\r\n", b"<p> untouched </p>", ResourceKind::WebPage, "index.html"),
 		("/about", "", b" \n<!DOCTYPE html><p>About</p>", ResourceKind::WebPage, "about.html"),
@@ -45,7 +49,7 @@ fn test_fetch_web_classifies_and_preserves_payloads() -> Result<()> {
 #[test]
 fn test_fetch_web_redirects_and_verifies_conditional_reuse() -> Result<()> {
 	// -- Setup & Fixtures
-	let (runtime, root) = fixture("test_fetch_web_redirects_and_verifies_conditional_reuse")?;
+	let (_temp, runtime, root) = fixture("test_fetch_web_redirects_and_verifies_conditional_reuse")?;
 	let dest = root.join("content");
 	let state = root.join("state");
 	let redirect = b"HTTP/1.1 302 Found\r\nLocation: /artifact.txt?private=final-secret\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_vec();
@@ -69,11 +73,10 @@ fn test_fetch_web_redirects_and_verifies_conditional_reuse() -> Result<()> {
 	let restored = runtime.block_on(fetch_web(params.clone()))?;
 	fs::write(installed.as_std_path(), b"modified")?;
 	let conflict = runtime.block_on(fetch_web(params.clone()))?;
-	let state_dir = state.join(format!(
-		"absolute-{}",
-		blake3::hash(dest.canonicalize()?.as_str().as_bytes()).to_hex(),
-	));
-	fs::write(state_dir.join("http-cache-body").as_std_path(), b"tampered")?;
+	let (state_dir, cache_dir) = test_support::storage_dirs(&state)?;
+	let cache_body = cache_dir.join("http-cache-body");
+	assert_eq!(fs::read(cache_body.as_std_path())?, b"original");
+	fs::write(cache_body.as_std_path(), b"tampered")?;
 	let fallback = runtime.block_on(fetch_web(params))?;
 	let requests = finish(worker)?;
 
@@ -95,7 +98,7 @@ fn test_fetch_web_redirects_and_verifies_conditional_reuse() -> Result<()> {
 		assert_eq!(request.contains("if-none-match: \"v1\""), matches!(index, 3 | 5 | 7 | 9));
 	}
 	let manifest = simple_fs::read_to_string(state_dir.join("manifest.json"))?;
-	let cache = simple_fs::read_to_string(state_dir.join("http-cache.json"))?;
+	let cache = simple_fs::read_to_string(cache_dir.join("http-cache.json"))?;
 	for secret in ["password", "original-secret", "final-secret", "private="] {
 		assert!(!manifest.contains(secret));
 		assert!(!cache.contains(secret));
@@ -106,7 +109,7 @@ fn test_fetch_web_redirects_and_verifies_conditional_reuse() -> Result<()> {
 #[test]
 fn test_fetch_web_enforces_limits_and_preserves_content_on_failure() -> Result<()> {
 	// -- Setup & Fixtures
-	let (runtime, root) = fixture("test_fetch_web_enforces_limits_and_preserves_content_on_failure")?;
+	let (_temp, runtime, root) = fixture("test_fetch_web_enforces_limits_and_preserves_content_on_failure")?;
 	let dest = root.join("content");
 	let (addr, worker) = server(vec![
 		reply("Content-Type: text/plain\r\n", b"original"),
@@ -140,7 +143,7 @@ fn test_fetch_web_enforces_limits_and_preserves_content_on_failure() -> Result<(
 #[test]
 fn test_fetch_web_distinguishes_git_strategy_and_bounds_redirects() -> Result<()> {
 	// -- Setup & Fixtures
-	let (runtime, root) = fixture("test_fetch_web_distinguishes_git_strategy_and_bounds_redirects")?;
+	let (_temp, runtime, root) = fixture("test_fetch_web_distinguishes_git_strategy_and_bounds_redirects")?;
 	let repeated = b"HTTP/1.1 302 Found\r\nLocation: /repo.git\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_vec();
 	let mut responses = vec![reply("Content-Type: text/plain\r\n", b"ordinary")];
 	responses.extend(vec![repeated; 9]);
@@ -165,7 +168,7 @@ fn test_fetch_web_distinguishes_git_strategy_and_bounds_redirects() -> Result<()
 #[test]
 fn test_fetch_web_adopts_and_rejects_a_different_requested_url() -> Result<()> {
 	// -- Setup & Fixtures
-	let (runtime, root) = fixture("test_fetch_web_adopts_and_rejects_a_different_requested_url")?;
+	let (_temp, runtime, root) = fixture("test_fetch_web_adopts_and_rejects_a_different_requested_url")?;
 	let dest = root.join("content");
 	ensure_dir(&dest)?;
 	fs::write(dest.join("data.txt").as_std_path(), b"same")?;
@@ -191,7 +194,7 @@ fn test_fetch_web_adopts_and_rejects_a_different_requested_url() -> Result<()> {
 #[test]
 fn test_fetch_web_deadline_interrupts_a_stalled_body() -> Result<()> {
 	// -- Setup & Fixtures
-	let (runtime, root) = fixture("test_fetch_web_deadline_interrupts_a_stalled_body")?;
+	let (_temp, runtime, root) = fixture("test_fetch_web_deadline_interrupts_a_stalled_body")?;
 	let listener = TcpListener::bind("127.0.0.1:0")?;
 	listener.set_nonblocking(true)?;
 	let addr = listener.local_addr()?;
@@ -220,11 +223,9 @@ fn test_fetch_web_deadline_interrupts_a_stalled_body() -> Result<()> {
 
 // region:    --- Test Support
 
-fn fixture(name: &str) -> Result<(Runtime, SPath)> {
-	let stamp = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
-	let root = SPath::new("tests-data/.tmp").join(name).join(format!("{}-{stamp}", std::process::id()));
-	ensure_dir(&root)?;
-	Ok((Builder::new_current_thread().enable_all().build()?, root))
+fn fixture(name: &str) -> Result<(TempDir, Runtime, SPath)> {
+	let (temp, root) = test_support::temp_dir(name)?;
+	Ok((temp, Builder::new_current_thread().enable_all().build()?, root))
 }
 
 fn reply(headers: &str, bytes: &[u8]) -> Vec<u8> {

@@ -8,6 +8,7 @@ use unicode_normalization::UnicodeNormalization;
 
 const COORDINATION_DIR: &str = ".grabr-coordination";
 const STATE_MARKER: &str = ".grabr-state-root";
+const STORAGE_DIR: &str = ".grabr";
 pub(crate) const PUBLICATION_PREFIX: &str = ".grabr-publish-";
 
 /// Resolved locations and the lock that must stay alive through publication.
@@ -15,7 +16,8 @@ pub(crate) struct Destination {
 	pub(crate) root: SPath,
 	pub(crate) state_dir: SPath,
 	pub(crate) identity: String,
-	_lock: File,
+	cache_dir: SPath,
+	_lock: DestinationLock,
 }
 
 /// The local source is resolved separately from source-relative output names.
@@ -44,14 +46,15 @@ impl Destination {
 			Error::InvalidConfiguration("destination must have a parent outside the published tree".into())
 		})?;
 		let name = root.file_name().ok_or_else(|| Error::UnsafePath(root.clone()))?;
-		check_reserved(&root)?;
+		check_content_location(&root)?;
 
+		let custom_state = options.state_dir.is_some();
 		let state_root = match &options.state_dir {
 			Some(path) => resolve_directory(&absolute(path)?, false)?,
-			None => resolve_directory(&parent.join(".grabr"), false)?,
+			None => root.join(STORAGE_DIR),
 		};
 		check_reserved(&state_root)?;
-		if overlaps(&root, &state_root) {
+		if custom_state && overlaps(&root, &state_root) {
 			return Err(Error::UnsafePath(state_root));
 		}
 
@@ -61,37 +64,51 @@ impl Destination {
 		}
 
 		check_destination_registration(&root)?;
-		check_managed_overlap(&state_root, true)?;
+		if custom_state {
+			check_managed_overlap(&state_root, true)?;
+		}
 		ensure_directory(&coordination)?;
 		let locks = coordination.join("locks");
 		let records = coordination.join("destinations");
 		ensure_directory(&locks)?;
 		ensure_directory(&records)?;
 		let lock_path = locks.join(blake3::hash(name_key(name).as_bytes()).to_hex().to_string());
-		let lock = open_lock(&lock_path)?;
-		match lock.try_lock() {
-			Ok(()) => {}
+		let file = open_lock(&lock_path)?;
+		let lock = match file.try_lock() {
+			Ok(()) => DestinationLock(file),
 			Err(TryLockError::WouldBlock) => return Err(Error::DestinationBusy(root)),
 			Err(TryLockError::Error(source)) => return Err(filesystem_error(&lock_path, source)),
-		}
+		};
 
-		let identity = if options.state_dir.is_some() {
+		let identity = if custom_state {
 			format!("absolute-{}", blake3::hash(root.as_str().as_bytes()).to_hex())
 		} else {
 			format!("sibling-{}", blake3::hash(name.as_bytes()).to_hex())
 		};
-		let state_dir = state_root.join(&identity);
+		let states = state_root.join("states");
+		let state_dir = states.join(&identity);
+		let cache = state_root.join(".cache");
+		let cache_dir = cache.join(&identity);
+		let legacy_root = if custom_state { state_root.clone() } else { parent.join(STORAGE_DIR) };
 		let marker = records.join(name);
 		let new_registration = create_directory(&marker)?;
 		let setup = (|| {
 			// Register before checking again so concurrent nested operations cannot both pass.
 			check_destination_registration(&root)?;
-			check_managed_overlap(&state_root, true)?;
-			create_directory_tree(&state_root)?;
-			open_lock(&state_root.join(STATE_MARKER))?;
-			check_managed_overlap(&state_root, true)?;
+			if custom_state {
+				check_managed_overlap(&state_root, true)?;
+				create_directory_tree(&state_root)?;
+				open_lock(&state_root.join(STATE_MARKER))?;
+				check_managed_overlap(&state_root, true)?;
+			} else {
+				create_directory_tree(&root)?;
+				init_private_storage(&state_root)?;
+			}
 			check_destination_registration(&root)?;
-			ensure_directory(&state_dir)?;
+			ensure_directory(&states)?;
+			ensure_directory(&cache)?;
+			ensure_directory(&cache_dir)?;
+			open_state_directory(&legacy_root, &states, &state_dir, &identity)?;
 			Ok(())
 		})();
 		if let Err(error) = setup {
@@ -101,14 +118,14 @@ impl Destination {
 			return Err(error);
 		}
 
-		Ok(Self { root, state_dir, identity, _lock: lock })
+		Ok(Self { root, state_dir, identity, cache_dir, _lock: lock })
 	}
 }
 
 /// Staging location
 impl Destination {
 	pub(crate) fn staging_root(&self) -> Result<SPath> {
-		let staging = self.checked_state_dir()?.join("staging");
+		let staging = self.checked_cache_dir()?.join("staging");
 		ensure_directory(&staging)?;
 		Ok(staging)
 	}
@@ -117,12 +134,11 @@ impl Destination {
 /// State location revalidation
 impl Destination {
 	pub(crate) fn checked_state_dir(&self) -> Result<SPath> {
-		let resolved = resolve_directory(&self.state_dir, false)?;
-		if resolved.as_str() != self.state_dir.as_str() {
-			return Err(Error::UnsafePath(self.state_dir.clone()));
-		}
-		require_directory(&resolved)?;
-		Ok(resolved)
+		checked_directory(&self.state_dir)
+	}
+
+	pub(crate) fn checked_cache_dir(&self) -> Result<SPath> {
+		checked_directory(&self.cache_dir)
 	}
 }
 
@@ -130,7 +146,7 @@ impl Destination {
 impl Destination {
 	/// Call again before mutation. This check does not pin directories against external renames.
 	pub(crate) fn inspect(&self, path: &ContentPath) -> Result<TargetKind> {
-		check_reserved(path.as_path())?;
+		check_content_location(path.as_path())?;
 		let resolved = resolve_directory(&self.root, false)?;
 		if resolved.as_str() != self.root.as_str() {
 			return Err(Error::UnsafePath(self.root.clone()));
@@ -164,13 +180,69 @@ impl Destination {
 pub(crate) fn validate_target_names<'a>(paths: impl IntoIterator<Item = &'a ContentPath>) -> Result<()> {
 	let mut components = BTreeMap::new();
 	for path in paths {
-		check_reserved(path.as_path())?;
+		check_content_location(path.as_path())?;
 		register_target_components(&mut components, path)?;
 	}
 	Ok(())
 }
 
 // region:    --- Support
+
+struct DestinationLock(File);
+
+/// Releases the lease even if a forked child still holds the descriptor before exec.
+impl Drop for DestinationLock {
+	fn drop(&mut self) {
+		let _ = self.0.unlock();
+	}
+}
+
+fn checked_directory(path: &SPath) -> Result<SPath> {
+	let resolved = resolve_directory(path, false)?;
+	if resolved.as_str() != path.as_str() {
+		return Err(Error::UnsafePath(path.clone()));
+	}
+	require_directory(&resolved)?;
+	Ok(resolved)
+}
+
+fn init_private_storage(path: &SPath) -> Result<()> {
+	ensure_directory(path)?;
+	if !has_state_marker(path)?
+		&& fs::read_dir(path.as_std_path()).map_err(|error| filesystem_error(path, error))?.next().is_some()
+	{
+		return Err(Error::UnsafePath(path.clone()));
+	}
+	open_lock(&path.join(STATE_MARKER))?;
+	let parent = path.parent().ok_or_else(|| Error::UnsafePath(path.clone()))?;
+	for dir in [path, &parent] {
+		sync_directory(dir).map_err(|error| filesystem_error(dir, error))?;
+	}
+	Ok(())
+}
+
+fn has_state_marker(path: &SPath) -> Result<bool> {
+	Ok(metadata(&path.join(STATE_MARKER))?.is_some_and(|meta| meta.is_file() && !is_redirect(&meta)))
+}
+
+fn open_state_directory(legacy_root: &SPath, states: &SPath, state_dir: &SPath, identity: &str) -> Result<()> {
+	if metadata(state_dir)?.is_none()
+		&& metadata(legacy_root)?.is_some_and(|meta| meta.is_dir() && !is_redirect(&meta))
+		&& has_state_marker(legacy_root)?
+	{
+		let legacy = legacy_root.join(identity);
+		if metadata(&legacy)?.is_some() {
+			require_directory(&legacy)?;
+			// Move the journal and manifest together so recovery always sees a single baseline.
+			fs::rename(legacy.as_std_path(), state_dir.as_std_path())
+				.map_err(|error| filesystem_error(&legacy, error))?;
+			for dir in [states, legacy_root] {
+				sync_directory(dir).map_err(|error| filesystem_error(dir, error))?;
+			}
+		}
+	}
+	ensure_directory(state_dir)
+}
 
 fn register_target_components<'a>(
 	components: &mut BTreeMap<(&'a str, String), &'a str>,
@@ -264,7 +336,7 @@ fn check_local_overlap(root: &SPath, state: &SPath, coordination: &SPath, local:
 		}
 	}
 	let destination = if let Some(name) = file_name {
-		check_reserved(name.as_path())?;
+		check_content_location(name.as_path())?;
 		let target = root.join(name.as_path().as_str());
 		let same_file = match inspect_target(root, name)? {
 			TargetKind::RegularFile => same_file::is_same_file(source.as_std_path(), target.as_std_path())
@@ -333,6 +405,11 @@ fn check_managed_overlap(root: &SPath, include_self: bool) -> Result<()> {
 					return Err(Error::UnsafePath(child));
 				};
 				if !is_redirect(&meta) && meta.is_dir() {
+					if !include_self && path.as_str() == root.as_str() && child.name() == STORAGE_DIR
+						&& has_state_marker(&child)?
+					{
+						continue;
+					}
 					pending.push(child);
 				}
 			} else if !include_self && entry.file_name().to_str().is_some_and(|name| name_key(name) == STATE_MARKER) {
@@ -364,6 +441,14 @@ fn registered_destination(parent: &SPath, name: Option<&str>) -> Result<Option<S
 		}
 	}
 	Ok(None)
+}
+
+fn check_content_location(path: &SPath) -> Result<()> {
+	check_reserved(path)?;
+	if path.as_str().split('/').any(|name| name_key(name) == STORAGE_DIR) {
+		return Err(Error::UnsafePath(path.clone()));
+	}
+	Ok(())
 }
 
 fn check_reserved(path: &SPath) -> Result<()> {
