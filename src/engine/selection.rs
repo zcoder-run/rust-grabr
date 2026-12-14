@@ -57,6 +57,14 @@ impl ContentPath {
 	pub(crate) fn as_path(&self) -> &SPath {
 		&self.0
 	}
+
+	pub(crate) fn html_stem(&self) -> Option<&str> {
+		let (stem, extension) = self.0.as_str().rsplit_once('.')?;
+		(!stem.is_empty()
+			&& !stem.ends_with('/')
+			&& (extension.eq_ignore_ascii_case("html") || extension.eq_ignore_ascii_case("htm")))
+			.then_some(stem)
+	}
 }
 
 /// Compilation

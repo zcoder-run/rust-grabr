@@ -227,7 +227,7 @@ fn finish_discovery(
 		cache_staged,
 	};
 	if max_link_depth == 0 || !root.html {
-		if !operation.selection.matches(&root.path) {
+		if !operation.matches_source_path(&root.path)? {
 			discovery.unselected_bytes_transferred = root.prefix_bytes;
 		}
 		discovery.files.push((root.path, SourceFile { exact_size: root.exact_size, value: root.body }));
@@ -246,7 +246,7 @@ fn finish_discovery(
 		operation.check_deadline()?;
 		// Keep the first breadth-first result for each output path, but inspect distinct pages for links.
 		let first_at_path = listed_paths.insert(resource.path.as_path().as_str().to_owned());
-		let selected = first_at_path && operation.selection.matches(&resource.path);
+		let selected = first_at_path && operation.matches_source_path(&resource.path)?;
 		if selected {
 			selected_count += 1;
 			if let Some(limit) = operation.options.max_files
@@ -605,20 +605,25 @@ mod tests {
 				),
 				("/docs/missing.html", "404 Not Found", "", ""),
 				("/docs/gone.html", "410 Gone", "", ""),
-				("/docs/available.html", "200 OK", "", "<p>Available</p>"),
+				("/docs/available.html", "200 OK", "", "<p><strong>Available</strong></p>"),
 				("/docs/missing.html", "404 Not Found", "", ""),
 			])
 		});
 
 		// -- Exec
 		let result = fetch_web(
-			FetchWebParams::new(format!("{base}/docs/"), dest).with_include(["available.html"]),
+			FetchWebParams::new(format!("{base}/docs/"), dest)
+				.with_html_to_md(true)
+				.with_include(["available.md"]),
 		)
 		.await?;
 		let missing = fetch_web(FetchWebParams::new(format!("{base}/docs/missing.html"), missing_dest)).await;
 
 		// -- Check
 		assert!(result.has_changes());
+		let dest = simple_fs::SPath::from(dest);
+		assert_eq!(std::fs::read_to_string(dest.join("available.md").as_str())?.trim(), "**Available**");
+		assert!(!dest.join("available.html").as_std_path().exists());
 		assert!(matches!(missing, Err(Error::HttpStatus(404))));
 		server.join().map_err(|_| "Should finish the HTTP fixture without panicking")??;
 		Ok(())

@@ -60,21 +60,29 @@ where
 		publication::recover(&setup, &target.destination, &target.binding)?;
 		let discovery = discover(&setup, &mut target, source)?;
 		let selected = setup.select(Ok(discovery.files))?;
-		target.destination.validate_targets(selected.files().iter().map(|(path, _)| path))?;
+		if setup.options.html_to_md == Some(true) {
+			let paths = selected.files().iter()
+				.map(|(path, _)| setup.output_path(path))
+				.collect::<Result<Vec<_>>>()?;
+			target.destination.validate_targets(paths.iter())?;
+		} else {
+			target.destination.validate_targets(selected.files().iter().map(|(path, _)| path))?;
+		}
 		Ok((target, selected, discovery.retrieval, discovery.unselected_bytes_transferred, discovery.cache_staged))
 	}).await?;
 
 	let FetchTarget { destination, binding, source, kind } = target;
 	let destination = Arc::new(destination);
-	let batch = operation.stage(Arc::clone(&destination), selected, open).await?;
+	let mut batch = operation.stage(Arc::clone(&destination), selected, open).await?;
 	blocking(move || {
 		operation.check_deadline()?;
+		debug_assert!(batch.bytes_transferred <= batch.logical_size);
 		let bytes_transferred = batch.bytes_transferred.checked_add(unselected_bytes).ok_or(Error::AccountingOverflow)?;
 		if let Some(cache_staged) = cache_staged {
 			cache_staged(&destination, &batch);
 		}
+		batch.transform_html(&operation)?;
 		let files = publication::publish(&operation, &destination, &binding, &batch, retrieval)?;
-		debug_assert!(batch.bytes_transferred <= batch.logical_size);
 		Ok(FetchResult::from_report(source, kind, destination.root.clone(), files, bytes_transferred))
 	}).await
 }

@@ -1,5 +1,5 @@
 use super::destination::Destination;
-use super::selection::{ContentPath, Selection};
+use super::selection::{ContentPath, Selection, check_path_collisions};
 use crate::{Error, FetchOptions, Result};
 use simple_fs::SPath;
 use std::fs::{self, OpenOptions};
@@ -103,9 +103,38 @@ impl Operation {
 		self.cancelled.store(true, Ordering::Relaxed);
 	}
 
+	pub(crate) fn output_path(&self, path: &ContentPath) -> Result<ContentPath> {
+		if self.options.html_to_md == Some(true)
+			&& let Some(stem) = path.html_stem()
+		{
+			return ContentPath::from_slash_path(&format!("{stem}.md"));
+		}
+		Ok(path.clone())
+	}
+
+	pub(crate) fn matches_source_path(&self, path: &ContentPath) -> Result<bool> {
+		if self.options.html_to_md == Some(true) {
+			return Ok(self.selection.matches(&self.output_path(path)?));
+		}
+		Ok(self.selection.matches(path))
+	}
+
 	pub(crate) fn select<T>(&self, discovery: Result<Vec<(ContentPath, SourceFile<T>)>>) -> Result<Selected<T>> {
 		self.check_deadline()?;
-		let files = self.selection.select_discovered(discovery)?;
+		let files = if self.options.html_to_md == Some(true) {
+			let discovered = discovery?;
+			check_path_collisions(discovered.iter().map(|(path, _)| path))?;
+			let mapped = discovered
+				.into_iter()
+				.map(|(path, file)| {
+					self.check_deadline()?;
+					Ok((self.output_path(&path)?, (path, file)))
+				})
+				.collect::<Result<Vec<_>>>()?;
+			self.selection.select_discovered(Ok(mapped))?.into_iter().map(|(_, source)| source).collect()
+		} else {
+			self.selection.select_discovered(discovery)?
+		};
 		if let Some(limit) = self.options.max_files
 			&& files.len() > limit
 		{
@@ -168,6 +197,59 @@ impl Operation {
 impl<T> Selected<T> {
 	pub(crate) fn files(&self) -> &[(ContentPath, SourceFile<T>)] {
 		&self.files
+	}
+}
+
+/// Output preparation
+impl StagedBatch {
+	/// Keeps source payloads intact for the HTTP validator cache and stages transformed bytes separately.
+	pub(crate) fn transform_html(&mut self, operation: &Operation) -> Result<()> {
+		let to_md = operation.options.html_to_md == Some(true);
+		let slim = operation.options.html_slim.unwrap_or(to_md);
+		if !slim && !to_md {
+			return Ok(());
+		}
+
+		let mut logical_size = 0;
+		for (index, file) in self.files.iter_mut().enumerate() {
+			operation.check_deadline()?;
+			if file.path.html_stem().is_some() {
+				let payload = file.payload.as_ref().ok_or_else(|| Error::custom("HTML transformation needs a staged source payload"))?;
+				let html = fs::read_to_string(payload.path.as_std_path())
+					.map_err(|error| staging_error(&payload.path, error))?;
+				operation.check_deadline()?;
+				let html = if slim {
+					htmlr::slim(&html, None).map_err(Error::custom_from_err)?
+				} else {
+					html
+				};
+				operation.check_deadline()?;
+				let transformed = if to_md {
+					htmlr::to_md(&html, None).map_err(Error::custom_from_err)?
+				} else {
+					html
+				};
+				operation.check_deadline()?;
+
+				let output = self._workspace.path.join(format!("output-{index}"));
+				let mut writer = OpenOptions::new()
+					.write(true)
+					.create_new(true)
+					.open(output.as_std_path())
+					.map_err(|error| staging_error(&output, error))?;
+				writer.write_all(transformed.as_bytes()).map_err(|error| staging_error(&output, error))?;
+				writer.flush().map_err(|error| staging_error(&output, error))?;
+
+				let size = u64::try_from(transformed.len()).map_err(|_| Error::AccountingOverflow)?;
+				file.path = operation.output_path(&file.path)?;
+				file.logical_size = size;
+				file.hash = blake3::hash(transformed.as_bytes());
+				file.payload = Some(StagedPayload { path: output, size });
+			}
+			logical_size = add_bytes(logical_size, file.logical_size, None)?;
+		}
+		self.logical_size = logical_size;
+		operation.check_deadline()
 	}
 }
 

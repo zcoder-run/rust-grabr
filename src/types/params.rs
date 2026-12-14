@@ -14,6 +14,12 @@ pub struct FetchOptions {
     pub prune: bool,
     pub adopt_existing: bool,
     pub state_dir: Option<SPath>,
+
+    /// Slim HTML before saving it. When unset, slim only when converting to Markdown.
+    pub html_slim: Option<bool>,
+
+    /// Save `.html` and `.htm` files as `.md`. When unset, do not convert.
+    pub html_to_md: Option<bool>,
 }
 
 /// Configuration for fetching a local file or directory.
@@ -179,6 +185,18 @@ impl FetchOptions {
         self.state_dir = Some(state_dir.into());
         self
     }
+
+    /// Enables HTML slimming or explicitly disables it, including before Markdown conversion.
+    pub fn with_html_slim(mut self, html_slim: bool) -> Self {
+        self.html_slim = Some(html_slim);
+        self
+    }
+
+    /// Controls conversion of HTML files to Markdown. Filters match the resulting `.md` paths.
+    pub fn with_html_to_md(mut self, html_to_md: bool) -> Self {
+        self.html_to_md = Some(html_to_md);
+        self
+    }
 }
 
 /// Web option builders
@@ -233,6 +251,8 @@ impl Default for FetchOptions {
             prune: false,
             adopt_existing: false,
             state_dir: None,
+            html_slim: None,
+            html_to_md: None,
         }
     }
 }
@@ -255,6 +275,8 @@ macro_rules! impl_common_builders {
             with_prune(prune: bool),
             with_adopt_existing(adopt_existing: bool),
             with_state_dir(state_dir: impl Into<SPath>),
+            with_html_slim(html_slim: bool),
+            with_html_to_md(html_to_md: bool),
         });)+
     };
     (@one $params:ty { $($method:ident($arg:ident: $arg_ty:ty)),+ $(,)? }) => {
