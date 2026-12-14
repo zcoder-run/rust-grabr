@@ -1,5 +1,5 @@
 use super::*;
-use crate::engine::{execute, Content, GitSelection, SourceBinding};
+use crate::engine::{Content, GitSelection, SourceBinding, execute};
 use crate::{FetchOptions, FetchResult, FileStatus};
 use std::fs;
 use tempfile::{Builder, TempDir};
@@ -14,18 +14,33 @@ fn test_git_content_discover_repository_tree_and_file() -> Result<()> {
 	let Some(fixture) = Fixture::create("test_git_content_discover_repository_tree_and_file")? else {
 		return Ok(());
 	};
-	let commit = fixture.commit("first", &[
-		("100644", "readme.md", "root"),
-		("100755", "docs/nested/tool", "tool"),
-		("100644", "docs/guide.md", "guide"),
-		("120000", "docs/link", "../readme.md"),
-	])?;
+	let commit = fixture.commit(
+		"first",
+		&[
+			("100644", "readme.md", "root"),
+			("100755", "docs/nested/tool", "tool"),
+			("100644", "docs/guide.md", "guide"),
+			("120000", "docs/link", "../readme.md"),
+		],
+	)?;
 
 	// -- Exec & Check
 	for (kind, root, dest, expected, bytes) in [
-		(ResourceKind::GitRepo, None, "repo", &["docs/guide.md", "docs/nested/tool", "readme.md"][..], 13),
+		(
+			ResourceKind::GitRepo,
+			None,
+			"repo",
+			&["docs/guide.md", "docs/nested/tool", "readme.md"][..],
+			13,
+		),
 		(ResourceKind::GitTree, Some("docs"), "tree", &["guide.md"][..], 5),
-		(ResourceKind::GitFile, Some("docs/nested/tool"), "file", &["tool"][..], 4),
+		(
+			ResourceKind::GitFile,
+			Some("docs/nested/tool"),
+			"file",
+			&["tool"][..],
+			4,
+		),
 	] {
 		let options = if kind == ResourceKind::GitTree {
 			FetchOptions::default().with_include(["*.md"])
@@ -47,16 +62,19 @@ fn test_git_content_discover_repository_tree_and_file() -> Result<()> {
 #[test]
 fn test_git_content_discover_revisions_preserve_conflicts_and_prune_only_on_success() -> Result<()> {
 	// -- Setup & Fixtures
-	let Some(fixture) = Fixture::create("test_git_content_discover_revisions_preserve_conflicts_and_prune_only_on_success")? else {
+	let Some(fixture) =
+		Fixture::create("test_git_content_discover_revisions_preserve_conflicts_and_prune_only_on_success")?
+	else {
 		return Ok(());
 	};
-	let first = fixture.commit("first", &[
-		("100644", "docs/edit.md", "old"),
-		("100644", "docs/remove.md", "gone"),
-	])?;
+	let first = fixture.commit(
+		"first",
+		&[("100644", "docs/edit.md", "old"), ("100644", "docs/remove.md", "gone")],
+	)?;
 	let second = fixture.commit("second", &[("100644", "docs/edit.md", "new")])?;
 	let missing = fixture.commit("missing", &[("100644", "other.md", "other")])?;
-	let fetch = |rev, selector, options| fixture.fetch(rev, selector, Some("docs"), ResourceKind::GitTree, "dest", options);
+	let fetch =
+		|rev, selector, options| fixture.fetch(rev, selector, Some("docs"), ResourceKind::GitTree, "dest", options);
 	let edit = fixture.root.join("dest/edit.md");
 	let remove = fixture.root.join("dest/remove.md");
 	let prune = FetchOptions::default().with_prune(true);
@@ -70,7 +88,9 @@ fn test_git_content_discover_revisions_preserve_conflicts_and_prune_only_on_succ
 	assert_eq!(repeated.stats.unchanged, 2);
 	fs::write(edit.as_std_path(), b"own")?;
 	let limited = fetch(&second, "release", prune.clone().with_max_size(2));
-	assert!(matches!(limited, Err(error) if matches!(error.downcast_ref::<Error>(), Some(Error::MaxSizeExceeded { limit: 2, actual: 3 }))));
+	assert!(
+		matches!(limited, Err(error) if matches!(error.downcast_ref::<Error>(), Some(Error::MaxSizeExceeded { limit: 2, actual: 3 })))
+	);
 	assert!(fetch(&missing, "release", prune.clone()).is_err());
 	assert_eq!(fs::read(remove.as_std_path())?, b"gone");
 
@@ -91,9 +111,17 @@ fn test_git_content_parse_listing_rejects_incomplete_or_unsafe_records() -> Resu
 	let prefix = format!("100644 blob {oid} 1\t");
 
 	// -- Exec & Check
-	for name in ["valid-but-unterminated", "../escape\0", ".GIT/config\0", "nested/．git/config\0"] {
+	for name in [
+		"valid-but-unterminated",
+		"../escape\0",
+		".GIT/config\0",
+		"nested/．git/config\0",
+	] {
 		let listing = format!("{prefix}{name}");
-		assert!(parse_listing(&operation, Arc::clone(&workspace), listing.as_bytes(), 40, None).is_err(), "{name:?}");
+		assert!(
+			parse_listing(&operation, Arc::clone(&workspace), listing.as_bytes(), 40, None).is_err(),
+			"{name:?}"
+		);
 	}
 	let gitlink = format!("160000 commit {oid} -\tvendor\0");
 	assert!(parse_listing(&operation, workspace, gitlink.as_bytes(), 40, None)?.is_empty());
@@ -122,7 +150,12 @@ impl Fixture {
 		let temp = Builder::new().tempdir_in(base.as_std_path())?;
 		let root = SPath::from_std_path(temp.path())?;
 		let runtime = RuntimeBuilder::new_current_thread().build()?;
-		Ok(Some(Self { _temp: temp, root, repository: Arc::new(repository), runtime }))
+		Ok(Some(Self {
+			_temp: temp,
+			root,
+			repository: Arc::new(repository),
+			runtime,
+		}))
 	}
 
 	fn commit(&self, message: &str, files: &[(&str, &str, &str)]) -> Result<String> {
@@ -130,7 +163,9 @@ impl Fixture {
 		let input = self.root.canonicalize()?.join("blob-input");
 		for &(mode, name, text) in files {
 			fs::write(input.as_std_path(), text)?;
-			let oid = self.repository.output(&["hash-object", "-w", "--no-filters", "--", input.as_str()])?;
+			let oid = self
+				.repository
+				.output(&["hash-object", "-w", "--no-filters", "--", input.as_str()])?;
 			let oid = std::str::from_utf8(&oid)?.trim();
 			let entry = format!("{mode},{oid},{name}");
 			self.repository.output(&["update-index", "--add", "--cacheinfo", &entry])?;
@@ -138,7 +173,14 @@ impl Fixture {
 		let tree = self.repository.output(&["write-tree"])?;
 		let tree = std::str::from_utf8(&tree)?.trim();
 		let commit = self.repository.output(&[
-			"-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit-tree", tree, "-m", message,
+			"-c",
+			"user.name=Fixture",
+			"-c",
+			"user.email=fixture@example.test",
+			"commit-tree",
+			tree,
+			"-m",
+			message,
 		])?;
 		Ok(std::str::from_utf8(&commit)?.trim().to_owned())
 	}
@@ -169,11 +211,23 @@ impl Fixture {
 		Ok(self.runtime.block_on(execute(
 			options,
 			move |operation| {
-				let git = ResolvedGit { workspace: objects, repository, root, kind, binding, retrieval };
+				let git = ResolvedGit {
+					workspace: objects,
+					repository,
+					root,
+					kind,
+					binding,
+					retrieval,
+				};
 				Ok((target(operation, &dest, &git)?, git))
 			},
 			|operation, _, git| discover(operation, git),
-			|blob| Ok(Content::Read { reader: blob.open()?, transferred: true }),
+			|blob| {
+				Ok(Content::Read {
+					reader: blob.open()?,
+					transferred: true,
+				})
+			},
 		))?)
 	}
 }

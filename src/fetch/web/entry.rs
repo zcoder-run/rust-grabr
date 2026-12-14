@@ -1,9 +1,9 @@
-use crate::engine::Destination;
-use crate::engine::{FetchTarget, execute};
 use super::git as git_adapter;
 use super::git::{GitBlob, ResolvedGit};
 use super::http::{self, HttpBody, HttpInput};
+use crate::engine::Destination;
 use crate::engine::{Content, Operation};
+use crate::engine::{FetchTarget, execute};
 use crate::{Error, FetchResult, FetchWebParams, ResourceKind, Result, WebStrategy};
 use simple_fs::SPath;
 use std::io::Read;
@@ -17,7 +17,13 @@ use url::Url;
 /// Run this future on Tokio with I/O and time enabled. Git retrieval requires `git`
 /// on `PATH`; use [`WebStrategy::Http`] to download a Git provider's web page instead.
 pub async fn fetch_web(params: FetchWebParams) -> Result<FetchResult> {
-	let FetchWebParams { url, dest_dir, options, strategy, max_link_depth } = params;
+	let FetchWebParams {
+		url,
+		dest_dir,
+		options,
+		strategy,
+		max_link_depth,
+	} = params;
 	let runtime = Handle::current();
 	execute(
 		options,
@@ -28,7 +34,8 @@ pub async fn fetch_web(params: FetchWebParams) -> Result<FetchResult> {
 			WebInput::Git(input) => Ok(git_adapter::discover(operation, input)?.map(Body::Git)),
 		},
 		open,
-	).await
+	)
+	.await
 }
 
 // region:    --- Support
@@ -43,7 +50,12 @@ enum Body {
 	Git(GitBlob),
 }
 
-fn prepare(operation: &Operation, raw: &str, dest_dir: &SPath, strategy: WebStrategy) -> Result<(FetchTarget, WebInput)> {
+fn prepare(
+	operation: &Operation,
+	raw: &str,
+	dest_dir: &SPath,
+	strategy: WebStrategy,
+) -> Result<(FetchTarget, WebInput)> {
 	let invalid = || Error::InvalidConfiguration("expected an HTTP(S) source URL with a host".into());
 	let url = Url::parse(raw).map_err(|_| invalid())?;
 	if !http::is_web_url(&url) {
@@ -57,14 +69,22 @@ fn prepare(operation: &Operation, raw: &str, dest_dir: &SPath, strategy: WebStra
 
 	let (input, binding, source) = http::prepare(url)?;
 	let destination = Destination::acquire(dest_dir, &operation.options, None)?;
-	let target = FetchTarget { destination, binding, source, kind: ResourceKind::WebFile };
+	let target = FetchTarget {
+		destination,
+		binding,
+		source,
+		kind: ResourceKind::WebFile,
+	};
 	Ok((target, WebInput::Http(input)))
 }
 
 fn open(body: Body) -> Result<Content<Box<dyn Read>>> {
 	match body {
 		Body::Http(body) => http::open(body),
-		Body::Git(blob) => Ok(Content::Read { reader: Box::new(blob.open()?), transferred: true }),
+		Body::Git(blob) => Ok(Content::Read {
+			reader: Box::new(blob.open()?),
+			transferred: true,
+		}),
 	}
 }
 

@@ -70,18 +70,27 @@ impl Operation {
 		let started = Instant::now();
 		let deadline = options
 			.timeout
-			.map(|timeout| started.checked_add(timeout).ok_or_else(|| {
-				Error::InvalidConfiguration("operation timeout exceeds the clock range".into())
-			}))
+			.map(|timeout| {
+				started
+					.checked_add(timeout)
+					.ok_or_else(|| Error::InvalidConfiguration("operation timeout exceeds the clock range".into()))
+			})
 			.transpose()?;
 		if options.concurrency == 0 {
-			return Err(Error::InvalidConfiguration("concurrency must be greater than zero".into()));
+			return Err(Error::InvalidConfiguration(
+				"concurrency must be greater than zero".into(),
+			));
 		}
 
 		check_deadline(deadline)?;
 		let selection = Selection::compile(&options)?;
 		check_deadline(deadline)?;
-		Ok(Self { options, selection, deadline, cancelled: AtomicBool::new(false) })
+		Ok(Self {
+			options,
+			selection,
+			deadline,
+			cancelled: AtomicBool::new(false),
+		})
 	}
 }
 
@@ -131,14 +140,21 @@ impl Operation {
 					Ok((self.output_path(&path)?, (path, file)))
 				})
 				.collect::<Result<Vec<_>>>()?;
-			self.selection.select_discovered(Ok(mapped))?.into_iter().map(|(_, source)| source).collect()
+			self.selection
+				.select_discovered(Ok(mapped))?
+				.into_iter()
+				.map(|(_, source)| source)
+				.collect()
 		} else {
 			self.selection.select_discovered(discovery)?
 		};
 		if let Some(limit) = self.options.max_files
 			&& files.len() > limit
 		{
-			return Err(Error::MaxFilesExceeded { limit, actual: files.len() });
+			return Err(Error::MaxFilesExceeded {
+				limit,
+				actual: files.len(),
+			});
 		}
 
 		let mut known_bytes = 0;
@@ -179,9 +195,7 @@ impl Operation {
 			stop,
 		};
 		let concurrency = self.options.concurrency;
-		let task = tokio::task::spawn_blocking(move || {
-			retrieval.run(destination, selected.files, concurrency, open)
-		});
+		let task = tokio::task::spawn_blocking(move || retrieval.run(destination, selected.files, concurrency, open));
 		let finished = match self.deadline {
 			Some(deadline) => tokio::time::timeout_at(tokio::time::Instant::from_std(deadline), task)
 				.await
@@ -214,7 +228,10 @@ impl StagedBatch {
 		for (index, file) in self.files.iter_mut().enumerate() {
 			operation.check_deadline()?;
 			if file.path.html_stem().is_some() {
-				let payload = file.payload.as_ref().ok_or_else(|| Error::custom("HTML transformation needs a staged source payload"))?;
+				let payload = file
+					.payload
+					.as_ref()
+					.ok_or_else(|| Error::custom("HTML transformation needs a staged source payload"))?;
 				let html = fs::read_to_string(payload.path.as_std_path())
 					.map_err(|error| staging_error(&payload.path, error))?;
 				operation.check_deadline()?;
@@ -237,7 +254,9 @@ impl StagedBatch {
 					.create_new(true)
 					.open(output.as_std_path())
 					.map_err(|error| staging_error(&output, error))?;
-				writer.write_all(transformed.as_bytes()).map_err(|error| staging_error(&output, error))?;
+				writer
+					.write_all(transformed.as_bytes())
+					.map_err(|error| staging_error(&output, error))?;
 				writer.flush().map_err(|error| staging_error(&output, error))?;
 
 				let size = u64::try_from(transformed.len()).map_err(|_| Error::AccountingOverflow)?;
@@ -306,7 +325,11 @@ impl Workspace {
 			.tempdir_in(root.as_std_path())
 			.map_err(|error| staging_error(&root, error))?;
 		let path = SPath::from_std_path(dir.path()).map_err(|_| Error::UnsafePath(root))?;
-		Ok(Self { _dir: dir, path, _destination: destination })
+		Ok(Self {
+			_dir: dir,
+			path,
+			_destination: destination,
+		})
 	}
 }
 
@@ -395,7 +418,12 @@ impl Retrieval {
 			bytes_transferred = add_bytes(bytes_transferred, file.bytes_transferred, None)?;
 			files.push(file);
 		}
-		Ok(StagedBatch { files, logical_size, bytes_transferred, _workspace: workspace })
+		Ok(StagedBatch {
+			files,
+			logical_size,
+			bytes_transferred,
+			_workspace: workspace,
+		})
 	}
 }
 
@@ -422,7 +450,10 @@ impl Retrieval {
 				}
 				(size, hash, None, 0)
 			}
-			Content::Read { mut reader, transferred } => {
+			Content::Read {
+				mut reader,
+				transferred,
+			} => {
 				let target = workspace.join(index.to_string());
 				let mut output = OpenOptions::new()
 					.write(true)
@@ -463,14 +494,28 @@ impl Retrieval {
 					return Err(Error::InconsistentSource(path.as_path().clone()));
 				}
 				output.flush().map_err(|error| staging_error(&target, error))?;
-				(size, hash.finalize(), Some(StagedPayload { path: target, size }), if transferred { size } else { 0 })
+				(
+					size,
+					hash.finalize(),
+					Some(StagedPayload { path: target, size }),
+					if transferred { size } else { 0 },
+				)
 			}
 		};
-		Ok(Some(StagedFile { path, logical_size: size, hash, payload, bytes_transferred }))
+		Ok(Some(StagedFile {
+			path,
+			logical_size: size,
+			hash,
+			payload,
+			bytes_transferred,
+		}))
 	}
 
 	fn charge(&self, added: u64) -> Result<()> {
-		let mut bytes = self.bytes.lock().map_err(|_| Error::custom("staging byte budget unavailable"))?;
+		let mut bytes = self
+			.bytes
+			.lock()
+			.map_err(|_| Error::custom("staging byte budget unavailable"))?;
 		*bytes = add_bytes(*bytes, added, self.max_size)?;
 		Ok(())
 	}
@@ -500,7 +545,10 @@ fn add_bytes(current: u64, added: u64, limit: Option<u64>) -> Result<u64> {
 }
 
 fn staging_error(path: &SPath, source: io::Error) -> Error {
-	Error::StagingFailed { path: path.clone(), source }
+	Error::StagingFailed {
+		path: path.clone(),
+		source,
+	}
 }
 
 pub(crate) fn read_error(error: io::Error) -> Error {

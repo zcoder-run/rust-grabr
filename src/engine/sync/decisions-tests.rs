@@ -22,18 +22,66 @@ fn test_sync_decide_matrix() {
 	let cases = [
 		("new", Some(a), None, Missing, false, false, Add),
 		("restore", Some(a), Some(b), Missing, false, false, Add),
-		("identical unmanaged", Some(a), None, Regular(a), false, true, Conflict(UnmanagedDestination)),
+		(
+			"identical unmanaged",
+			Some(a),
+			None,
+			Regular(a),
+			false,
+			true,
+			Conflict(UnmanagedDestination),
+		),
 		("explicit adoption", Some(a), None, Regular(a), true, false, Adopt),
-		("no adoption of differing bytes", Some(a), None, Regular(b), true, true, Conflict(UnmanagedDestination)),
-		("incompatible selected", Some(a), None, Incompatible, true, false, Conflict(IncompatibleDestination)),
+		(
+			"no adoption of differing bytes",
+			Some(a),
+			None,
+			Regular(b),
+			true,
+			true,
+			Conflict(UnmanagedDestination),
+		),
+		(
+			"incompatible selected",
+			Some(a),
+			None,
+			Incompatible,
+			true,
+			false,
+			Conflict(IncompatibleDestination),
+		),
 		("unchanged", Some(a), Some(a), Regular(a), false, false, Unchanged),
 		("reconcile", Some(b), Some(a), Regular(b), false, false, Reconcile),
 		("update", Some(b), Some(a), Regular(a), false, false, Update),
-		("edited", Some(b), Some(a), Regular(c), true, true, Conflict(LocallyModified)),
+		(
+			"edited",
+			Some(b),
+			Some(a),
+			Regular(c),
+			true,
+			true,
+			Conflict(LocallyModified),
+		),
 		("retain", None, Some(a), Regular(a), true, false, Retain),
 		("prune", None, Some(a), Regular(a), false, true, Prune),
-		("edited upstream removal", None, Some(a), Regular(b), true, true, Conflict(LocallyModified)),
-		("incompatible upstream removal", None, Some(a), Incompatible, false, true, Conflict(IncompatibleDestination)),
+		(
+			"edited upstream removal",
+			None,
+			Some(a),
+			Regular(b),
+			true,
+			true,
+			Conflict(LocallyModified),
+		),
+		(
+			"incompatible upstream removal",
+			None,
+			Some(a),
+			Incompatible,
+			false,
+			true,
+			Conflict(IncompatibleDestination),
+		),
 		("retire absent", None, Some(a), Missing, false, false, Retire),
 	];
 
@@ -62,14 +110,25 @@ fn test_sync_plan_same_size_edit_and_ordered_independent_actions() -> Result<()>
 	manifest.files = vec![managed("edited.txt", b"old")?, managed("update.txt", b"old")?];
 	manifest.save(&destination)?;
 	let operation = Operation::new(FetchOptions::default())?;
-	let batch = stage(&operation, &destination, &[("update.txt", b"new"), ("edited.txt", b"old"), ("add.txt", b"add")])?;
+	let batch = stage(
+		&operation,
+		&destination,
+		&[("update.txt", b"new"), ("edited.txt", b"old"), ("add.txt", b"add")],
+	)?;
 
 	// -- Exec & Check
 	for _ in 0..2 {
 		let actions = plan(&operation, &destination, &manifest, &batch)?;
 		let reports: Vec<_> = actions.iter().filter_map(PlannedFile::report).collect();
 		let outcomes: Vec<_> = reports.iter().map(|file| (file.path.as_str(), file.status)).collect();
-		assert_eq!(outcomes, [("add.txt", FileStatus::Added), ("edited.txt", FileStatus::Conflict), ("update.txt", FileStatus::Updated)]);
+		assert_eq!(
+			outcomes,
+			[
+				("add.txt", FileStatus::Added),
+				("edited.txt", FileStatus::Conflict),
+				("update.txt", FileStatus::Updated)
+			]
+		);
 		assert_eq!(reports[1].conflict, Some(ConflictReason::LocallyModified));
 		assert_eq!(actions[1].baseline, manifest.files.first());
 		assert_eq!(fs::read(edited.as_std_path())?, b"own");
@@ -122,7 +181,10 @@ fn test_sync_plan_discovery_and_staging_failures() -> Result<()> {
 	let failed_discovery = Err(Error::custom("incomplete discovery"));
 	let selected = operation.select(Ok(vec![(
 		ContentPath::from_filename("new.txt")?,
-		SourceFile { exact_size: Some(1), value: () },
+		SourceFile {
+			exact_size: Some(1),
+			value: (),
+		},
 	)]))?;
 	let runtime = tokio::runtime::Builder::new_current_thread().build()?;
 
@@ -165,30 +227,62 @@ fn fixture(name: &str) -> Result<(TempDir, Arc<Destination>, Manifest)> {
 	fs::create_dir_all(base.as_std_path())?;
 	let temp = Builder::new().tempdir_in(base.as_std_path())?;
 	let root = SPath::from_std_path(temp.path())?;
-	let destination = Arc::new(Destination::acquire(&root.join("dest"), &FetchOptions::default(), None)?);
-	let source = SourceBinding::local(&destination.root.parent().ok_or("Should have a parent")?.join("source"), true)?;
+	let destination = Arc::new(Destination::acquire(
+		&root.join("dest"),
+		&FetchOptions::default(),
+		None,
+	)?);
+	let source = SourceBinding::local(
+		&destination.root.parent().ok_or("Should have a parent")?.join("source"),
+		true,
+	)?;
 	let manifest = Manifest::load(&destination, &source)?;
 	Ok((temp, destination, manifest))
 }
 
-fn stage(operation: &Operation, destination: &Arc<Destination>, files: &[(&str, &'static [u8])]) -> Result<StagedBatch> {
-	let discovered = files.iter().map(|&(name, bytes)| -> crate::Result<_> {
-		Ok((ContentPath::from_slash_path(name)?, SourceFile { exact_size: None, value: bytes }))
-	}).collect();
+fn stage(
+	operation: &Operation,
+	destination: &Arc<Destination>,
+	files: &[(&str, &'static [u8])],
+) -> Result<StagedBatch> {
+	let discovered = files
+		.iter()
+		.map(|&(name, bytes)| -> crate::Result<_> {
+			Ok((
+				ContentPath::from_slash_path(name)?,
+				SourceFile {
+					exact_size: None,
+					value: bytes,
+				},
+			))
+		})
+		.collect();
 	let selected = operation.select(discovered)?;
 	let runtime = tokio::runtime::Builder::new_current_thread().build()?;
-	Ok(runtime.block_on(operation.stage(Arc::clone(destination), selected, |bytes| {
-		Ok(Content::Read { reader: Cursor::new(bytes), transferred: true })
-	}))?)
+	Ok(
+		runtime.block_on(operation.stage(Arc::clone(destination), selected, |bytes| {
+			Ok(Content::Read {
+				reader: Cursor::new(bytes),
+				transferred: true,
+			})
+		}))?,
+	)
 }
 
 fn managed(name: &str, bytes: &[u8]) -> Result<ManagedFile> {
 	let Fingerprint { size, hash } = content(bytes);
-	Ok(ManagedFile { path: ContentPath::from_slash_path(name)?, size, hash })
+	Ok(ManagedFile {
+		path: ContentPath::from_slash_path(name)?,
+		size,
+		hash,
+	})
 }
 
 fn content(bytes: &[u8]) -> Fingerprint {
-	Fingerprint { size: bytes.len() as u64, hash: blake3::hash(bytes) }
+	Fingerprint {
+		size: bytes.len() as u64,
+		hash: blake3::hash(bytes),
+	}
 }
 
 // endregion: --- Test Support

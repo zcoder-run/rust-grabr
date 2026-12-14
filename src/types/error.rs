@@ -10,7 +10,6 @@ pub type Result<T> = core::result::Result<T, Error>;
 #[display("{self:?}")]
 #[non_exhaustive]
 pub enum Error {
-
 	/// A caller-provided diagnostic. The message must not contain secrets.
 	#[from(String, &String, &str)]
 	Custom(String),
@@ -22,18 +21,30 @@ pub enum Error {
 	// -- Path Safety
 	UnsafePath(SPath),
 	PathCollision(SPath),
-	SourceDestinationOverlap { source: SPath, destination: SPath },
+	SourceDestinationOverlap {
+		source: SPath,
+		destination: SPath,
+	},
 
 	// -- Synchronization
 	InvalidState(SPath),
 	UncertainPublication(SPath),
 	SourceMismatch(SPath),
-	OverlappingDestinations { destination: SPath, managed: SPath },
+	OverlappingDestinations {
+		destination: SPath,
+		managed: SPath,
+	},
 	DestinationBusy(SPath),
 
 	// -- Resource Limits
-	MaxFilesExceeded { limit: usize, actual: usize },
-	MaxSizeExceeded { limit: u64, actual: u64 },
+	MaxFilesExceeded {
+		limit: usize,
+		actual: usize,
+	},
+	MaxSizeExceeded {
+		limit: u64,
+		actual: u64,
+	},
 	AccountingOverflow,
 	Timeout,
 
@@ -50,13 +61,24 @@ pub enum Error {
 	GitResourceKindMismatch,
 	HttpStatus(u16),
 	HttpRedirect,
-	HttpTransport { timeout: bool },
+	HttpTransport {
+		timeout: bool,
+	},
 	InvalidHttpResponse,
 
 	// -- Filesystem
-	Filesystem { path: SPath, source: io::Error },
-	StagingFailed { path: SPath, source: io::Error },
-	PublicationFailed { path: SPath, source: io::Error },
+	Filesystem {
+		path: SPath,
+		source: io::Error,
+	},
+	StagingFailed {
+		path: SPath,
+		source: io::Error,
+	},
+	PublicationFailed {
+		path: SPath,
+		source: io::Error,
+	},
 
 	// -- Externals
 	#[from]

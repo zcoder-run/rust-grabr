@@ -1,8 +1,8 @@
+use crate::engine::ContentPath;
+use crate::engine::{Content, Operation, SourceFile};
 use crate::engine::{Destination, LocalSource, is_redirect};
 use crate::engine::{Discovery, FetchTarget, execute};
 use crate::engine::{RetrievalMetadata, SourceBinding};
-use crate::engine::{Content, Operation, SourceFile};
-use crate::engine::ContentPath;
 use crate::{Error, FetchLocalParams, FetchResult, ResourceKind, Result};
 use simple_fs::{SPath, current_dir};
 use std::fs::{self, File, Metadata};
@@ -15,10 +15,18 @@ use std::path::Path;
 /// walking a directory are skipped. Run this future on Tokio with time enabled if a
 /// timeout is configured.
 pub async fn fetch_local(params: FetchLocalParams) -> Result<FetchResult> {
-	let FetchLocalParams { path, dest_dir, options } = params;
-	execute(options, move |operation| prepare(operation, &path, &dest_dir), |operation, _, input| {
-		discover(operation, input)
-	}, open).await
+	let FetchLocalParams {
+		path,
+		dest_dir,
+		options,
+	} = params;
+	execute(
+		options,
+		move |operation| prepare(operation, &path, &dest_dir),
+		|operation, _, input| discover(operation, input),
+		open,
+	)
+	.await
 }
 
 // region:    --- Support
@@ -57,7 +65,10 @@ fn prepare(operation: &Operation, requested: &SPath, dest_dir: &SPath) -> Result
 		return Err(Error::UnsupportedSource(requested));
 	};
 
-	let root = SourceEntry { path: canonical(&requested)?, metadata };
+	let root = SourceEntry {
+		path: canonical(&requested)?,
+		metadata,
+	};
 	root.verify_path()?;
 	let (local, kind) = match &name {
 		Some(name) => (LocalSource::File { path: &root.path, name }, ResourceKind::LocalFile),
@@ -66,7 +77,15 @@ fn prepare(operation: &Operation, requested: &SPath, dest_dir: &SPath) -> Result
 	let binding = SourceBinding::local(&root.path, name.is_none())?;
 	let destination = Destination::acquire(dest_dir, &operation.options, Some(local))?;
 	let source = root.path.as_str().to_owned();
-	Ok((FetchTarget { destination, binding, source, kind }, LocalInput { root, name }))
+	Ok((
+		FetchTarget {
+			destination,
+			binding,
+			source,
+			kind,
+		},
+		LocalInput { root, name },
+	))
 }
 
 fn discover(operation: &Operation, input: LocalInput) -> Result<Discovery<SourceEntry>> {
@@ -82,7 +101,8 @@ fn discover(operation: &Operation, input: LocalInput) -> Result<Discovery<Source
 		while let Some(directory) = pending.pop() {
 			operation.check_deadline()?;
 			directory.verify_path()?;
-			let entries = fs::read_dir(directory.path.as_std_path()).map_err(|error| filesystem(&directory.path, error))?;
+			let entries =
+				fs::read_dir(directory.path.as_std_path()).map_err(|error| filesystem(&directory.path, error))?;
 			for entry in entries {
 				operation.check_deadline()?;
 				let entry = entry.map_err(|error| filesystem(&directory.path, error))?;
@@ -91,7 +111,8 @@ fn discover(operation: &Operation, input: LocalInput) -> Result<Discovery<Source
 				if is_redirect(&metadata) {
 					continue;
 				}
-				let relative = native.strip_prefix(root_path.as_std_path())
+				let relative = native
+					.strip_prefix(root_path.as_std_path())
 					.map_err(|_| Error::UnsafePath(directory.path.clone()))?;
 				let relative = ContentPath::from_native(relative)?;
 				let path = root_path.join(relative.as_path().as_str());
@@ -116,7 +137,13 @@ fn discover(operation: &Operation, input: LocalInput) -> Result<Discovery<Source
 
 fn discovered_file(path: ContentPath, entry: SourceEntry) -> (ContentPath, SourceFile<SourceEntry>) {
 	let exact_size = Some(entry.metadata.len());
-	(path, SourceFile { exact_size, value: entry })
+	(
+		path,
+		SourceFile {
+			exact_size,
+			value: entry,
+		},
+	)
 }
 
 fn open(entry: SourceEntry) -> Result<Content<LocalReader>> {
@@ -124,7 +151,10 @@ fn open(entry: SourceEntry) -> Result<Content<LocalReader>> {
 	let file = File::open(entry.path.as_std_path()).map_err(|error| filesystem(&entry.path, error))?;
 	entry.verify_metadata(&file.metadata().map_err(|error| filesystem(&entry.path, error))?)?;
 	entry.verify_path()?;
-	Ok(Content::Read { reader: LocalReader { entry, file }, transferred: true })
+	Ok(Content::Read {
+		reader: LocalReader { entry, file },
+		transferred: true,
+	})
 }
 
 /// Rechecks observations without claiming a filesystem snapshot or pinning parent directories.
@@ -190,7 +220,10 @@ fn canonical(path: &SPath) -> Result<SPath> {
 }
 
 fn filesystem(path: &SPath, source: io::Error) -> Error {
-	Error::Filesystem { path: path.clone(), source }
+	Error::Filesystem {
+		path: path.clone(),
+		source,
+	}
 }
 
 // endregion: --- Support

@@ -33,7 +33,10 @@ fn test_destination_acquire_resolves_and_preserves_sibling_identity() -> Result<
 	assert_eq!(next.identity, identity);
 	assert_eq!(state, root.join(".grabr/states").join(&identity));
 	assert_eq!(cache, root.join(".grabr/.cache").join(&identity));
-	assert_eq!(next.staging_root()?, next.root.join(".grabr/.cache").join(&identity).join("staging"));
+	assert_eq!(
+		next.staging_root()?,
+		next.root.join(".grabr/.cache").join(&identity).join("staging")
+	);
 	assert!(next.state_dir.is_dir());
 	Ok(())
 }
@@ -58,7 +61,11 @@ fn test_destination_acquire_coordinates_across_state_roots() -> Result<()> {
 	assert!(matches!(busy, Err(Error::DestinationBusy(_))));
 	assert_eq!(reopened.identity, identity);
 	assert_ne!(independent.identity, identity);
-	assert!(reopened.state_dir.starts_with(fixture.join("state-b").canonicalize()?.as_std_path()));
+	assert!(
+		reopened
+			.state_dir
+			.starts_with(fixture.join("state-b").canonicalize()?.as_std_path())
+	);
 	Ok(())
 }
 
@@ -73,14 +80,20 @@ fn test_destination_acquire_rejects_nested_destinations_and_overlapping_state() 
 	drop(Destination::acquire(&inner, &options, None)?);
 
 	// -- Exec & Check
-	assert!(matches!(Destination::acquire(&outer, &options, None), Err(Error::OverlappingDestinations { .. })));
+	assert!(matches!(
+		Destination::acquire(&outer, &options, None),
+		Err(Error::OverlappingDestinations { .. })
+	));
 	assert!(matches!(
 		Destination::acquire(&inner.join("child"), &options, None),
 		Err(Error::OverlappingDestinations { .. })
 	));
 	let disjoint = fixture.join("disjoint");
 	let bad_state = FetchOptions::default().with_state_dir(disjoint.join("state"));
-	assert!(matches!(Destination::acquire(&disjoint, &bad_state, None), Err(Error::UnsafePath(_))));
+	assert!(matches!(
+		Destination::acquire(&disjoint, &bad_state, None),
+		Err(Error::UnsafePath(_))
+	));
 	let bad_state = FetchOptions::default().with_state_dir(inner.join("state"));
 	assert!(matches!(
 		Destination::acquire(&disjoint, &bad_state, None),
@@ -116,7 +129,14 @@ fn test_destination_acquire_rejects_local_overlap_and_hard_links() -> Result<()>
 		Err(Error::SourceDestinationOverlap { .. })
 	));
 	assert!(matches!(
-		Destination::acquire(&root, &options, Some(LocalSource::File { path: &file, name: &name })),
+		Destination::acquire(
+			&root,
+			&options,
+			Some(LocalSource::File {
+				path: &file,
+				name: &name
+			})
+		),
 		Err(Error::SourceDestinationOverlap { .. })
 	));
 	Ok(())
@@ -139,7 +159,10 @@ fn test_destination_validate_targets_rejects_equivalent_prefixes() -> Result<()>
 	let storage = ContentPath::from_slash_path(".GRABR/states/item")?;
 
 	// -- Exec & Check
-	assert!(matches!(destination.validate_targets(&paths), Err(Error::PathCollision(_))));
+	assert!(matches!(
+		destination.validate_targets(&paths),
+		Err(Error::PathCollision(_))
+	));
 	assert_eq!(destination.inspect(&blocked)?, TargetKind::Incompatible);
 	assert_eq!(destination.inspect(&missing)?, TargetKind::Missing);
 	assert!(matches!(destination.inspect(&storage), Err(Error::UnsafePath(_))));
@@ -158,7 +181,10 @@ fn test_destination_inspect_rejects_symlinks_but_resolves_parent_aliases() -> Re
 	let root = actual.join("content");
 	simple_fs::ensure_dir(&root)?;
 	symlink(actual.as_std_path(), alias.as_std_path())?;
-	symlink(fixture.join("missing").as_std_path(), root.join("redirect").as_std_path())?;
+	symlink(
+		fixture.join("missing").as_std_path(),
+		root.join("redirect").as_std_path(),
+	)?;
 	let options = FetchOptions::default();
 	let destination = Destination::acquire(&root, &options, None)?;
 
@@ -167,7 +193,10 @@ fn test_destination_inspect_rejects_symlinks_but_resolves_parent_aliases() -> Re
 		Destination::acquire(&alias.join("content"), &options, None),
 		Err(Error::DestinationBusy(_))
 	));
-	assert!(matches!(Destination::acquire(&alias, &options, None), Err(Error::UnsafePath(_))));
+	assert!(matches!(
+		Destination::acquire(&alias, &options, None),
+		Err(Error::UnsafePath(_))
+	));
 	let linked = ContentPath::from_slash_path("redirect/child")?;
 	assert!(matches!(destination.inspect(&linked), Err(Error::UnsafePath(_))));
 	Ok(())
@@ -182,7 +211,10 @@ fn test_destination_acquire_releases_lock_with_duplicate_descriptor() -> Result<
 	let options = FetchOptions::default();
 	let first = Destination::acquire(&root, &options, None)?;
 	let inherited = first._lock.0.try_clone()?;
-	assert!(matches!(Destination::acquire(&root, &options, None), Err(Error::DestinationBusy(_))));
+	assert!(matches!(
+		Destination::acquire(&root, &options, None),
+		Err(Error::DestinationBusy(_))
+	));
 
 	// -- Exec
 	drop(first);
@@ -215,7 +247,10 @@ fn test_destination_acquire_releases_lock_after_process_exit() -> Result<()> {
 			}
 			thread::sleep(Duration::from_millis(10));
 		}
-		Ok(matches!(Destination::acquire(&root, &options, None), Err(Error::DestinationBusy(_))))
+		Ok(matches!(
+			Destination::acquire(&root, &options, None),
+			Err(Error::DestinationBusy(_))
+		))
 	})();
 	let killed = child.kill();
 	let exited = child.wait();

@@ -25,7 +25,9 @@ impl ContentPath {
 
 		let path = SPath::from(raw);
 		if path.as_str() != raw {
-			return Err(Error::InvalidConfiguration("relative content path changed during normalization".into()));
+			return Err(Error::InvalidConfiguration(
+				"relative content path changed during normalization".into(),
+			));
 		}
 		Ok(Self(path))
 	}
@@ -33,7 +35,9 @@ impl ContentPath {
 	/// Accepts a decoded single-resource filename without allowing separators.
 	pub(crate) fn from_filename(raw: &str) -> Result<Self> {
 		if raw.contains('/') {
-			return Err(Error::InvalidConfiguration("content filename contains a separator".into()));
+			return Err(Error::InvalidConfiguration(
+				"content filename contains a separator".into(),
+			));
 		}
 		Self::from_slash_path(raw)
 	}
@@ -63,7 +67,7 @@ impl ContentPath {
 		(!stem.is_empty()
 			&& !stem.ends_with('/')
 			&& (extension.eq_ignore_ascii_case("html") || extension.eq_ignore_ascii_case("htm")))
-			.then_some(stem)
+		.then_some(stem)
 	}
 }
 
@@ -161,9 +165,10 @@ fn compile_glob(pattern: &str) -> Result<Glob> {
 		|| pattern.chars().any(char::is_control)
 		|| pattern.split('/').any(|segment| {
 			segment.is_empty() || matches!(segment, "." | "..") || (segment != "**" && segment.contains("**"))
-		})
-	{
-		return Err(Error::InvalidPattern("expected a relative glob with segment-local * or whole-segment **".into()));
+		}) {
+		return Err(Error::InvalidPattern(
+			"expected a relative glob with segment-local * or whole-segment **".into(),
+		));
 	}
 
 	GlobBuilder::new(pattern)

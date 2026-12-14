@@ -29,21 +29,23 @@ debug = false
 [dependencies]
 # -- Async
 tokio = { version = "1", features = ["full"] }
+# -- Content Formats
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 # -- HTTP
+htmlr = "0.2"
 bytes = "1"
 httpdate = "1"
 percent-encoding = "2"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
-# -- Content Formats
-htmlr = "0.2"
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
-# -- Others
-blake3 = "1"
-derive_more = { version = "2", features = ["from", "display"] }
+url = "2"
+# -- Files
 globset = "0.4"
 same-file = "1"
 simple-fs = "0.13.0"
 tempfile = "3"
+# -- Others
+derive_more = { version = "2", features = ["from", "display"] }
+blake3 = "1"
 unicode-normalization = "0.1"
-url = "2"
+

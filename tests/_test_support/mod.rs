@@ -33,9 +33,9 @@ pub fn storage_dirs(root: &SPath) -> TestResult<(SPath, SPath)> {
 
 fn only_child_dir(parent: &SPath) -> TestResult<SPath> {
 	let mut dirs = Vec::new();
-	for entry in fs::read_dir(parent.as_std_path()).map_err(|error| {
-		format!("Could not read fixture directory {parent}: {error}")
-	})? {
+	for entry in fs::read_dir(parent.as_std_path())
+		.map_err(|error| format!("Could not read fixture directory {parent}: {error}"))?
+	{
 		let entry = entry?;
 		if entry.file_type()?.is_dir() {
 			dirs.push(SPath::from_std_path_buf(entry.path())?);

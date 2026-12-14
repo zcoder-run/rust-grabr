@@ -74,15 +74,21 @@ fn test_cross_source_web_strategy_override() -> Result<()> {
 	let page = fixture.runtime.block_on(fetch_web(
 		FetchWebParams::new(url, http).with_strategy(WebStrategy::Http),
 	))?;
-	let repository = fixture.runtime.block_on(fetch_web(
-		FetchWebParams::new(url, git).with_strategy(WebStrategy::Git),
-	))?;
+	let repository = fixture
+		.runtime
+		.block_on(fetch_web(FetchWebParams::new(url, git).with_strategy(WebStrategy::Git)))?;
 
 	// -- Check
 	assert_eq!(page.kind, ResourceKind::WebFile);
-	assert_eq!(fs::read(page.dest_dir.join("project.git").as_std_path())?, b"ordinary HTTP");
+	assert_eq!(
+		fs::read(page.dest_dir.join("project.git").as_std_path())?,
+		b"ordinary HTTP"
+	);
 	assert_eq!(repository.kind, ResourceKind::GitRepo);
-	assert_eq!(fs::read(repository.dest_dir.join("item.txt").as_std_path())?, b"git content");
+	assert_eq!(
+		fs::read(repository.dest_dir.join("item.txt").as_std_path())?,
+		b"git content"
+	);
 	assert_eq!(repository.stats.bytes_transferred, 11);
 	Ok(())
 }
@@ -142,7 +148,10 @@ fn check_contract(fixture: &Fixture) -> Result<()> {
 
 	if fixture.kind == ResourceKind::WebFile {
 		fixture.set_source(None)?;
-		assert!(matches!(fixture.fetch(defaults.clone().with_prune(true)), Err(Error::HttpStatus(503))));
+		assert!(matches!(
+			fixture.fetch(defaults.clone().with_prune(true)),
+			Err(Error::HttpStatus(503))
+		));
 		assert_eq!(fs::read(item.as_std_path())?, b"tip");
 	}
 
@@ -154,7 +163,10 @@ fn check_contract(fixture: &Fixture) -> Result<()> {
 	assert_eq!(fs::read(item.as_std_path())?, b"tip");
 	let retained = fixture.fetch(defaults.clone())?;
 	let statuses: Vec<_> = retained.files.iter().map(|file| (file.path.as_str(), file.status)).collect();
-	assert_eq!(statuses, [("item.txt", FileStatus::Retained), ("next.txt", FileStatus::Unchanged)]);
+	assert_eq!(
+		statuses,
+		[("item.txt", FileStatus::Retained), ("next.txt", FileStatus::Unchanged)]
+	);
 	assert!(!retained.has_changes());
 
 	let pruned = fixture.fetch(defaults.clone().with_prune(true))?;
@@ -219,11 +231,25 @@ impl Fixture {
 			Some(Server::start(source.clone(), Arc::clone(&payload))?)
 		};
 		let url = server.as_ref().map(|server| {
-			let path = if repo.is_some() { "project.git" } else { "resource?id=fixture-secret" };
+			let path = if repo.is_some() {
+				"project.git"
+			} else {
+				"resource?id=fixture-secret"
+			};
 			format!("{}/{path}", server.origin)
 		});
 		let runtime = RuntimeBuilder::new_current_thread().enable_all().build()?;
-		Ok(Some(Self { _server: server, _temp: temp, source, destination, repo, url, payload, kind, runtime }))
+		Ok(Some(Self {
+			_server: server,
+			_temp: temp,
+			source,
+			destination,
+			repo,
+			url,
+			payload,
+			kind,
+			runtime,
+		}))
 	}
 
 	fn set_source(&self, next: Option<Payload>) -> Result<()> {
@@ -238,9 +264,19 @@ impl Fixture {
 				git_output(repo, &["update-index", "--add", "--cacheinfo", &entry])?;
 			}
 			let tree = git_output(repo, &["write-tree"])?;
-			let commit = git_output(repo, &[
-				"-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit-tree", &tree, "-m", "fixture",
-			])?;
+			let commit = git_output(
+				repo,
+				&[
+					"-c",
+					"user.name=Fixture",
+					"-c",
+					"user.email=fixture@example.test",
+					"commit-tree",
+					&tree,
+					"-m",
+					"fixture",
+				],
+			)?;
 			git_output(repo, &["update-ref", "refs/heads/main", &commit])?;
 		} else if self.kind == ResourceKind::LocalDir {
 			if let Some((name, _)) = *current {
@@ -256,9 +292,13 @@ impl Fixture {
 
 	fn fetch(&self, options: FetchOptions) -> grabr::Result<FetchResult> {
 		if let Some(url) = &self.url {
-			self.runtime.block_on(fetch_web(FetchWebParams::new(url.as_str(), self.destination.clone()).with_options(options)))
+			self.runtime.block_on(fetch_web(
+				FetchWebParams::new(url.as_str(), self.destination.clone()).with_options(options),
+			))
 		} else {
-			self.runtime.block_on(fetch_local(FetchLocalParams::new(self.source.clone(), self.destination.clone()).with_options(options)))
+			self.runtime.block_on(fetch_local(
+				FetchLocalParams::new(self.source.clone(), self.destination.clone()).with_options(options),
+			))
 		}
 	}
 }
@@ -291,7 +331,11 @@ impl Server {
 				}
 			}
 		});
-		Ok(Self { origin, stop, worker: Some(worker) })
+		Ok(Self {
+			origin,
+			stop,
+			worker: Some(worker),
+		})
 	}
 }
 
@@ -361,7 +405,11 @@ fn serve(stream: &mut TcpStream, root: &SPath, payload: &Mutex<Option<Payload>>)
 		if !output.status.success() {
 			return Err("Git CGI fixture failed".into());
 		}
-		let end = output.stdout.windows(4).position(|bytes| bytes == b"\r\n\r\n").ok_or("Should have CGI headers")?;
+		let end = output
+			.stdout
+			.windows(4)
+			.position(|bytes| bytes == b"\r\n\r\n")
+			.ok_or("Should have CGI headers")?;
 		let headers = std::str::from_utf8(&output.stdout[..end])?;
 		let mut status = "200 OK";
 		let mut forwarded = Vec::new();
@@ -386,7 +434,16 @@ fn serve(stream: &mut TcpStream, root: &SPath, payload: &Mutex<Option<Payload>>)
 		return respond(stream, "304 Not Modified", &[("ETag", &tag)], b"");
 	}
 	let disposition = format!("attachment; filename=\"{name}\"");
-	respond(stream, "200 OK", &[("Content-Type", "text/plain"), ("Content-Disposition", &disposition), ("ETag", &tag)], body)
+	respond(
+		stream,
+		"200 OK",
+		&[
+			("Content-Type", "text/plain"),
+			("Content-Disposition", &disposition),
+			("ETag", &tag),
+		],
+		body,
+	)
 }
 
 fn respond(stream: &mut TcpStream, status: &str, headers: &[(&str, &str)], body: &[u8]) -> Result<()> {
@@ -410,7 +467,8 @@ fn git_command(dir: &SPath) -> Command {
 			command.env(key, value);
 		}
 	}
-	command.env("GIT_CONFIG_NOSYSTEM", "1")
+	command
+		.env("GIT_CONFIG_NOSYSTEM", "1")
 		.env("GIT_CONFIG_GLOBAL", dir.join("fixture-git-config").as_std_path())
 		.env("GIT_TERMINAL_PROMPT", "0");
 	command
@@ -419,7 +477,11 @@ fn git_command(dir: &SPath) -> Command {
 fn git_output(dir: &SPath, args: &[&str]) -> Result<String> {
 	let output = git_command(dir).args(args).output()?;
 	if !output.status.success() {
-		return Err(format!("Git fixture command failed: {}", String::from_utf8_lossy(&output.stderr)).into());
+		return Err(format!(
+			"Git fixture command failed: {}",
+			String::from_utf8_lossy(&output.stderr)
+		)
+		.into());
 	}
 	Ok(std::str::from_utf8(&output.stdout)?.trim().to_owned())
 }

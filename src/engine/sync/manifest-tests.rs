@@ -42,15 +42,24 @@ fn test_manifest_load_rejects_invalid_state() -> Result<()> {
 	let raw = serde_json::to_value(&valid)?;
 	let path = destination.state_dir.join(FILE_NAME);
 	fs::write(path.as_std_path(), b"{")?;
-	assert!(matches!(Manifest::load(&destination, &source), Err(Error::InvalidState(_))));
+	assert!(matches!(
+		Manifest::load(&destination, &source),
+		Err(Error::InvalidState(_))
+	));
 	let mut missing = raw.clone();
-	missing.as_object_mut().ok_or("Should be a manifest object")?.remove("retrieval");
+	missing
+		.as_object_mut()
+		.ok_or("Should be a manifest object")?
+		.remove("retrieval");
 	let duplicate = format!(
 		"{{\"version\":1,{}",
 		serde_json::to_string(&raw)?.trim_start_matches('{'),
 	);
 	fs::write(path.as_std_path(), duplicate)?;
-	assert!(matches!(Manifest::load(&destination, &source), Err(Error::InvalidState(_))));
+	assert!(matches!(
+		Manifest::load(&destination, &source),
+		Err(Error::InvalidState(_))
+	));
 
 	// -- Exec & Check
 	for (pointer, replacement) in [
@@ -166,7 +175,10 @@ fn test_manifest_load_preserves_binding_across_git_revisions() -> Result<()> {
 		SourceBinding::git(repo, GitSelection::File("docs"))?,
 		SourceBinding::git(repo, GitSelection::Repository)?,
 	] {
-		assert!(matches!(Manifest::load(&destination, &other), Err(Error::SourceMismatch(_))));
+		assert!(matches!(
+			Manifest::load(&destination, &other),
+			Err(Error::SourceMismatch(_))
+		));
 	}
 	assert_eq!(fs::read(path.as_std_path())?, updated);
 	Ok(())
@@ -186,14 +198,20 @@ fn test_manifest_source_binding_resource_distinctions() -> Result<()> {
 		(&local, SourceBinding::local(&root.new_sibling("other"), false)?),
 		(&local, SourceBinding::local(&root.new_sibling("source"), true)?),
 		(&http, SourceBinding::http("https://example.test/report?id=2")?),
-		(&s3, SourceBinding::s3("https://another.example.test/", "bucket", S3Selection::Prefix("docs"))?),
+		(
+			&s3,
+			SourceBinding::s3("https://another.example.test/", "bucket", S3Selection::Prefix("docs"))?,
+		),
 		(&s3, SourceBinding::s3(endpoint, "other", S3Selection::Prefix("docs"))?),
 		(&s3, SourceBinding::s3(endpoint, "bucket", S3Selection::Key("docs/"))?),
 		(&s3, SourceBinding::s3(endpoint, "bucket", S3Selection::Bucket)?),
 	] {
 		assert_ne!(binding, &variant);
 	}
-	assert_eq!(http, SourceBinding::http("https://EXAMPLE.test:443/report?id=1#section")?);
+	assert_eq!(
+		http,
+		SourceBinding::http("https://EXAMPLE.test:443/report?id=1#section")?
+	);
 	assert_eq!(s3, SourceBinding::s3(endpoint, "bucket", S3Selection::Prefix("docs/"))?);
 	Ok(())
 }
@@ -210,7 +228,9 @@ fn test_manifest_source_binding_redacts_url_and_errors() -> Result<()> {
 	let mut manifest = Manifest::load(&destination, &source)?;
 	manifest.save(&destination)?;
 	let serialized = simple_fs::read_to_string(destination.state_dir.join(FILE_NAME))?;
-	let rejected = SourceBinding::http("file://private-token").err().ok_or("Should reject non-HTTP URL")?;
+	let rejected = SourceBinding::http("file://private-token")
+		.err()
+		.ok_or("Should reject non-HTTP URL")?;
 	let diagnostic = format!("{source:?} {rejected}");
 
 	// -- Check
@@ -237,7 +257,10 @@ fn test_manifest_load_rejects_symlink() -> Result<()> {
 	symlink(other.as_std_path(), path.as_std_path())?;
 
 	// -- Exec & Check
-	assert!(matches!(Manifest::load(&destination, &source), Err(Error::InvalidState(_))));
+	assert!(matches!(
+		Manifest::load(&destination, &source),
+		Err(Error::InvalidState(_))
+	));
 	assert!(matches!(manifest.save(&destination), Err(Error::InvalidState(_))));
 	assert_eq!(fs::read(other.as_std_path())?, b"unrelated");
 	Ok(())
@@ -254,12 +277,19 @@ fn fixture_root(name: &str) -> Result<SPath> {
 }
 
 fn managed(path: &str) -> Result<ManagedFile> {
-	Ok(ManagedFile { path: ContentPath::from_slash_path(path)?, size: 3, hash: blake3::hash(b"abc") })
+	Ok(ManagedFile {
+		path: ContentPath::from_slash_path(path)?,
+		size: 3,
+		hash: blake3::hash(b"abc"),
+	})
 }
 
 fn assert_invalid(destination: &Destination, source: &SourceBinding, path: &SPath, raw: &Value) -> Result<()> {
 	fs::write(path.as_std_path(), serde_json::to_vec(raw)?)?;
-	assert!(matches!(Manifest::load(destination, source), Err(Error::InvalidState(_))));
+	assert!(matches!(
+		Manifest::load(destination, source),
+		Err(Error::InvalidState(_))
+	));
 	Ok(())
 }
 

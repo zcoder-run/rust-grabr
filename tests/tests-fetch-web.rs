@@ -18,16 +18,70 @@ fn test_fetch_web_classifies_and_preserves_payloads() -> Result<()> {
 	// -- Setup & Fixtures
 	let (_temp, runtime, root) = fixture("test_fetch_web_classifies_and_preserves_payloads")?;
 	let cases: &[(&str, &str, &[u8], ResourceKind, &str)] = &[
-		("/docs/", "Content-Type: text/html\r\n", b"<p> untouched </p>", ResourceKind::WebPage, "index.html"),
-		("/about", "", b" \n<!DOCTYPE html><p>About</p>", ResourceKind::WebPage, "about.html"),
-		("/head", "Content-Type: application/octet-stream\r\n", b"<head><title>Title</title></head>", ResourceKind::WebPage, "head.html"),
-		("/empty", "", b"<head><title> </title></head>", ResourceKind::WebFile, "empty"),
-		("/plain", "", b"<title>Not a document</title>", ResourceKind::WebFile, "plain"),
-		("/data.json", "Content-Type: application/json\r\n", b"<html>not HTML", ResourceKind::WebFile, "data.json"),
-		("/report.pdf", "Content-Type: application/pdf\r\n", b"%PDF-\x00\xff", ResourceKind::WebFile, "report.pdf"),
+		(
+			"/docs/",
+			"Content-Type: text/html\r\n",
+			b"<p> untouched </p>",
+			ResourceKind::WebPage,
+			"index.html",
+		),
+		(
+			"/about",
+			"",
+			b" \n<!DOCTYPE html><p>About</p>",
+			ResourceKind::WebPage,
+			"about.html",
+		),
+		(
+			"/head",
+			"Content-Type: application/octet-stream\r\n",
+			b"<head><title>Title</title></head>",
+			ResourceKind::WebPage,
+			"head.html",
+		),
+		(
+			"/empty",
+			"",
+			b"<head><title> </title></head>",
+			ResourceKind::WebFile,
+			"empty",
+		),
+		(
+			"/plain",
+			"",
+			b"<title>Not a document</title>",
+			ResourceKind::WebFile,
+			"plain",
+		),
+		(
+			"/data.json",
+			"Content-Type: application/json\r\n",
+			b"<html>not HTML",
+			ResourceKind::WebFile,
+			"data.json",
+		),
+		(
+			"/report.pdf",
+			"Content-Type: application/pdf\r\n",
+			b"%PDF-\x00\xff",
+			ResourceKind::WebFile,
+			"report.pdf",
+		),
 		("/", "", b"\x00\xff", ResourceKind::WebFile, "download"),
-		("/link", "Content-Disposition: attachment; filename=\"old.pdf\"; filename*=UTF-8''report%20one.pdf\r\n", b"\xff", ResourceKind::WebFile, "report one.pdf"),
-		("/safe.txt", "Content-Disposition: attachment; filename=\"..\\outside.txt\"\r\n", b"safe", ResourceKind::WebFile, "safe.txt"),
+		(
+			"/link",
+			"Content-Disposition: attachment; filename=\"old.pdf\"; filename*=UTF-8''report%20one.pdf\r\n",
+			b"\xff",
+			ResourceKind::WebFile,
+			"report one.pdf",
+		),
+		(
+			"/safe.txt",
+			"Content-Disposition: attachment; filename=\"..\\outside.txt\"\r\n",
+			b"safe",
+			ResourceKind::WebFile,
+			"safe.txt",
+		),
 		("/%2e%2e%2foutside", "", b"safe", ResourceKind::WebFile, "download"),
 	];
 
@@ -35,7 +89,10 @@ fn test_fetch_web_classifies_and_preserves_payloads() -> Result<()> {
 	for (index, &(path, headers, bytes, kind, name)) in cases.iter().enumerate() {
 		let dest = root.join(index.to_string());
 		let (addr, worker) = server(vec![reply(headers, bytes)])?;
-		let result = runtime.block_on(fetch_web(FetchWebParams::new(format!("http://{addr}{path}"), dest.clone())))?;
+		let result = runtime.block_on(fetch_web(FetchWebParams::new(
+			format!("http://{addr}{path}"),
+			dest.clone(),
+		)))?;
 		let requests = finish(worker)?;
 		assert_eq!(requests.len(), 1);
 		assert_eq!(result.kind, kind, "{path}");
@@ -56,14 +113,24 @@ fn test_fetch_web_redirects_and_verifies_conditional_reuse() -> Result<()> {
 	let not_modified = b"HTTP/1.1 304 Not Modified\r\nETag: \"v1\"\r\nConnection: close\r\n\r\n".to_vec();
 	let fresh = reply("Content-Type: text/plain\r\nETag: \"v1\"\r\n", b"original");
 	let (addr, worker) = server(vec![
-		redirect.clone(), fresh.clone(),
-		redirect.clone(), not_modified.clone(),
-		redirect.clone(), not_modified.clone(),
-		redirect.clone(), not_modified.clone(),
-		redirect.clone(), not_modified, redirect, fresh,
+		redirect.clone(),
+		fresh.clone(),
+		redirect.clone(),
+		not_modified.clone(),
+		redirect.clone(),
+		not_modified.clone(),
+		redirect.clone(),
+		not_modified.clone(),
+		redirect.clone(),
+		not_modified,
+		redirect,
+		fresh,
 	])?;
-	let params = FetchWebParams::new(format!("http://user:password@{addr}/start?token=original-secret"), dest.clone())
-		.with_state_dir(state.clone());
+	let params = FetchWebParams::new(
+		format!("http://user:password@{addr}/start?token=original-secret"),
+		dest.clone(),
+	)
+	.with_state_dir(state.clone());
 	let installed = dest.join("artifact.txt");
 
 	// -- Exec
@@ -95,7 +162,10 @@ fn test_fetch_web_redirects_and_verifies_conditional_reuse() -> Result<()> {
 	assert_eq!(fs::read(installed.as_std_path())?, b"modified");
 	for (index, request) in requests.iter().enumerate() {
 		let request = request.to_ascii_lowercase();
-		assert_eq!(request.contains("if-none-match: \"v1\""), matches!(index, 3 | 5 | 7 | 9));
+		assert_eq!(
+			request.contains("if-none-match: \"v1\""),
+			matches!(index, 3 | 5 | 7 | 9)
+		);
 	}
 	let manifest = simple_fs::read_to_string(state_dir.join("manifest.json"))?;
 	let cache = simple_fs::read_to_string(cache_dir.join("http-cache.json"))?;
@@ -129,10 +199,21 @@ fn test_fetch_web_enforces_limits_and_preserves_content_on_failure() -> Result<(
 		let result = runtime.block_on(fetch_web(params.clone().with_max_size(2)));
 		assert!(matches!(result, Err(Error::MaxSizeExceeded { .. })));
 	}
-	assert!(matches!(runtime.block_on(fetch_web(params.clone())), Err(Error::HttpTransport { .. })));
-	assert!(matches!(runtime.block_on(fetch_web(params.clone())), Err(Error::HttpStatus(404))));
-	assert!(matches!(runtime.block_on(fetch_web(params.clone())), Err(Error::InvalidHttpResponse)));
-	let filtered = runtime.block_on(fetch_web(params.with_exclude(["*.txt"]).with_max_files(0).with_max_size(0)))?;
+	assert!(matches!(
+		runtime.block_on(fetch_web(params.clone())),
+		Err(Error::HttpTransport { .. })
+	));
+	assert!(matches!(
+		runtime.block_on(fetch_web(params.clone())),
+		Err(Error::HttpStatus(404))
+	));
+	assert!(matches!(
+		runtime.block_on(fetch_web(params.clone())),
+		Err(Error::InvalidHttpResponse)
+	));
+	let filtered = runtime.block_on(fetch_web(
+		params.with_exclude(["*.txt"]).with_max_files(0).with_max_size(0),
+	))?;
 	assert!(filtered.files.is_empty());
 	assert_eq!(filtered.stats.bytes_transferred, 0);
 	assert_eq!(fs::read(dest.join("file.txt").as_std_path())?, b"original");
@@ -144,7 +225,8 @@ fn test_fetch_web_enforces_limits_and_preserves_content_on_failure() -> Result<(
 fn test_fetch_web_distinguishes_git_strategy_and_bounds_redirects() -> Result<()> {
 	// -- Setup & Fixtures
 	let (_temp, runtime, root) = fixture("test_fetch_web_distinguishes_git_strategy_and_bounds_redirects")?;
-	let repeated = b"HTTP/1.1 302 Found\r\nLocation: /repo.git\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_vec();
+	let repeated =
+		b"HTTP/1.1 302 Found\r\nLocation: /repo.git\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_vec();
 	let mut responses = vec![reply("Content-Type: text/plain\r\n", b"ordinary")];
 	responses.extend(vec![repeated; 9]);
 	let (addr, worker) = server(responses)?;
@@ -230,7 +312,8 @@ fn fixture(name: &str) -> Result<(TempDir, Runtime, SPath)> {
 
 fn reply(headers: &str, bytes: &[u8]) -> Vec<u8> {
 	let length = bytes.len();
-	let mut response = format!("HTTP/1.1 200 OK\r\n{headers}Content-Length: {length}\r\nConnection: close\r\n\r\n").into_bytes();
+	let mut response =
+		format!("HTTP/1.1 200 OK\r\n{headers}Content-Length: {length}\r\nConnection: close\r\n\r\n").into_bytes();
 	response.extend_from_slice(bytes);
 	response
 }

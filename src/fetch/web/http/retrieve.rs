@@ -1,7 +1,7 @@
-use crate::engine::{CacheStaged, Discovery, FetchTarget, Operation};
+use super::response::decode_utf8;
 use super::{CacheKey, CacheRecord, Validator};
 use super::{filename, media_is_html, prefix_is_html, single_header};
-use super::response::decode_utf8;
+use crate::engine::{CacheStaged, Discovery, FetchTarget, Operation};
 use crate::engine::{Content, ContentPath, RetrievalMetadata, SourceBinding, SourceFile, read_error};
 use crate::{Error, ResourceKind, Result};
 use bytes::{Buf, Bytes};
@@ -60,16 +60,19 @@ pub(in crate::fetch::web) fn prepare(mut url: Url) -> Result<(HttpInput, SourceB
 	let key = CacheKey::for_url(&url);
 	let auth = if has_credentials(&url) {
 		let decode = |value: &str| {
-			percent_encoding::percent_decode_str(value).decode_utf8().map(|value| value.into_owned()).map_err(|_| {
-				Error::InvalidConfiguration("expected an HTTP(S) source URL with a host".into())
-			})
+			percent_encoding::percent_decode_str(value)
+				.decode_utf8()
+				.map(|value| value.into_owned())
+				.map_err(|_| Error::InvalidConfiguration("expected an HTTP(S) source URL with a host".into()))
 		};
 		Some((decode(url.username())?, decode(url.password().unwrap_or_default())?))
 	} else {
 		None
 	};
-	url.set_password(None).map_err(|_| Error::InvalidConfiguration("expected an HTTP(S) source URL with a host".into()))?;
-	url.set_username("").map_err(|_| Error::InvalidConfiguration("expected an HTTP(S) source URL with a host".into()))?;
+	url.set_password(None)
+		.map_err(|_| Error::InvalidConfiguration("expected an HTTP(S) source URL with a host".into()))?;
+	url.set_username("")
+		.map_err(|_| Error::InvalidConfiguration("expected an HTTP(S) source URL with a host".into()))?;
 	let source = format!("{}{}", url.origin().ascii_serialization(), url.path());
 	Ok((HttpInput { url, auth, key }, binding, source))
 }
@@ -178,7 +181,8 @@ fn response_resource(
 	if status == StatusCode::PARTIAL_CONTENT
 		|| response.headers().contains_key(CONTENT_RANGE)
 		|| (response.headers().contains_key(CONTENT_ENCODING)
-			&& !single_header(response.headers(), CONTENT_ENCODING).is_some_and(|value| value.eq_ignore_ascii_case("identity")))
+			&& !single_header(response.headers(), CONTENT_ENCODING)
+				.is_some_and(|value| value.eq_ignore_ascii_case("identity")))
 	{
 		return Err(Error::InvalidHttpResponse);
 	}
@@ -208,7 +212,14 @@ fn response_resource(
 	}
 	let prefix_bytes = u64::try_from(prefix.len()).map_err(|_| Error::AccountingOverflow)?;
 	let body = HttpBody::Remote(Box::new(Read::chain(Cursor::new(prefix), stream)));
-	Ok(Resource { url: final_url, path, html, exact_size, prefix_bytes, body })
+	Ok(Resource {
+		url: final_url,
+		path,
+		html,
+		exact_size,
+		prefix_bytes,
+		body,
+	})
 }
 
 fn finish_discovery(
@@ -230,7 +241,13 @@ fn finish_discovery(
 		if !operation.matches_source_path(&root.path)? {
 			discovery.unselected_bytes_transferred = root.prefix_bytes;
 		}
-		discovery.files.push((root.path, SourceFile { exact_size: root.exact_size, value: root.body }));
+		discovery.files.push((
+			root.path,
+			SourceFile {
+				exact_size: root.exact_size,
+				value: root.body,
+			},
+		));
 		return Ok(discovery);
 	}
 
@@ -252,7 +269,10 @@ fn finish_discovery(
 			if let Some(limit) = operation.options.max_files
 				&& selected_count > limit
 			{
-				return Err(Error::MaxFilesExceeded { limit, actual: selected_count });
+				return Err(Error::MaxFilesExceeded {
+					limit,
+					actual: selected_count,
+				});
 			}
 		}
 
@@ -263,7 +283,8 @@ fn finish_discovery(
 		if first_at_path {
 			discovery.files.push((path, file));
 		}
-		discovery.unselected_bytes_transferred = discovery.unselected_bytes_transferred
+		discovery.unselected_bytes_transferred = discovery
+			.unselected_bytes_transferred
 			.checked_add(unselected_bytes)
 			.ok_or(Error::AccountingOverflow)?;
 
@@ -287,7 +308,8 @@ fn finish_discovery(
 			}
 			let resource = response_resource(operation, response, runtime, Some(&scope))?;
 			if !fetched_urls.insert(resource.url.clone()) {
-				discovery.unselected_bytes_transferred = discovery.unselected_bytes_transferred
+				discovery.unselected_bytes_transferred = discovery
+					.unselected_bytes_transferred
 					.checked_add(resource.prefix_bytes)
 					.ok_or(Error::AccountingOverflow)?;
 				continue;
@@ -307,9 +329,23 @@ fn collect_resource(
 	inspect: bool,
 	selected_bytes: &mut u64,
 ) -> Result<CollectedResource> {
-	let Resource { path, exact_size, prefix_bytes, body, .. } = resource;
+	let Resource {
+		path,
+		exact_size,
+		prefix_bytes,
+		body,
+		..
+	} = resource;
 	if !selected && !inspect {
-		return Ok((path, SourceFile { exact_size, value: body }, None, prefix_bytes));
+		return Ok((
+			path,
+			SourceFile {
+				exact_size,
+				value: body,
+			},
+			None,
+			prefix_bytes,
+		));
 	}
 
 	let limit = operation.options.max_size;
@@ -352,12 +388,23 @@ fn collect_resource(
 
 	let body = if let Some(mut spool) = spool {
 		spool.flush()?;
-		HttpBody::Spooled { path: spool.into_temp_path(), transferred }
+		HttpBody::Spooled {
+			path: spool.into_temp_path(),
+			transferred,
+		}
 	} else {
 		HttpBody::Remote(Box::new(io::empty()))
 	};
 	let unselected_bytes = if transferred && !selected { size } else { 0 };
-	Ok((path, SourceFile { exact_size: Some(size), value: body }, html, unselected_bytes))
+	Ok((
+		path,
+		SourceFile {
+			exact_size: Some(size),
+			value: body,
+		},
+		html,
+		unselected_bytes,
+	))
 }
 
 fn checked_size(current: u64, added: u64, limit: Option<u64>) -> Result<u64> {
@@ -409,7 +456,8 @@ fn scoped_path(url: &Url, root: &Url, filename: &ContentPath) -> Result<ContentP
 
 fn scoped_links(html: &[u8], page: &Url, root: &Url, visited: &mut HashSet<Url>) -> Result<Vec<Url>> {
 	let html = String::from_utf8_lossy(html);
-	let anchors = htmlr::select(html.as_ref(), ["a"]).map_err(|_| Error::custom("could not extract HTTP page links"))?;
+	let anchors =
+		htmlr::select(html.as_ref(), ["a"]).map_err(|_| Error::custom("could not extract HTTP page links"))?;
 	let mut links = Vec::new();
 	for anchor in anchors {
 		if let Some(attrs) = anchor.attrs
@@ -453,7 +501,10 @@ async fn send(
 		if let Some(validator) = validator {
 			request = validator.apply(request);
 		}
-		let response = request.send().await.map_err(|error| transport_error(operation.deadline(), &error))?;
+		let response = request
+			.send()
+			.await
+			.map_err(|error| transport_error(operation.deadline(), &error))?;
 		if !matches!(response.status().as_u16(), 301 | 302 | 303 | 307 | 308) {
 			return Ok((response, validator.is_some()));
 		}
@@ -485,7 +536,9 @@ impl Read for NetworkReader {
 			if self.deadline.is_some_and(|deadline| Instant::now() >= deadline) {
 				return Err(io::Error::other(Error::Timeout));
 			}
-			let next = self.runtime.block_on(self.response.chunk())
+			let next = self
+				.runtime
+				.block_on(self.response.chunk())
 				.map_err(|error| io::Error::other(transport_error(self.deadline, &error)))?;
 			let Some(chunk) = next else {
 				return Ok(0);
@@ -509,19 +562,25 @@ fn transport_error(deadline: Option<Instant>, error: &reqwest::Error) -> Error {
 	if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
 		Error::Timeout
 	} else {
-		Error::HttpTransport { timeout: error.is_timeout() }
+		Error::HttpTransport {
+			timeout: error.is_timeout(),
+		}
 	}
 }
 
 fn web_kind(html: bool) -> ResourceKind {
-	if html { ResourceKind::WebPage } else { ResourceKind::WebFile }
+	if html {
+		ResourceKind::WebPage
+	} else {
+		ResourceKind::WebFile
+	}
 }
 
 fn has_credentials(url: &Url) -> bool {
 	!url.username().is_empty() || url.password().is_some()
 }
 
- // endregion: --- Support
+// endregion: --- Support
 
 // region:    --- Tests
 
@@ -564,10 +623,13 @@ mod tests {
 		let links = scoped_links(html, &root, &root, &mut visited)?;
 
 		// -- Check
-		assert_eq!(links, [
-			Url::parse("https://example.com/docs/sub/start.html")?,
-			Url::parse("https://example.com/docs/guide/")?,
-		]);
+		assert_eq!(
+			links,
+			[
+				Url::parse("https://example.com/docs/sub/start.html")?,
+				Url::parse("https://example.com/docs/guide/")?,
+			]
+		);
 		Ok(())
 	}
 
@@ -580,7 +642,10 @@ mod tests {
 		let name = filename(None, &child, true)?;
 
 		// -- Exec & Check
-		assert_eq!(scoped_path(&child, &root, &name)?.as_path().as_str(), "some dir/nested/index.html");
+		assert_eq!(
+			scoped_path(&child, &root, &name)?.as_path().as_str(),
+			"some dir/nested/index.html"
+		);
 		assert!(scoped_path(&unsafe_child, &root, &name).is_err());
 		Ok(())
 	}
@@ -596,18 +661,26 @@ mod tests {
 		let dest = output.path().to_str().ok_or("Should be a UTF-8 destination path")?;
 		let missing_dest = missing_output.path().to_str().ok_or("Should be a UTF-8 destination path")?;
 		let server = thread::spawn(move || {
-			serve_fixture(listener, &[
-				(
-					"/docs/",
-					"200 OK",
-					"",
-					r#"<a href="missing.html">Missing</a><a href="gone.html">Gone</a><a href="available.html">Available</a>"#,
-				),
-				("/docs/missing.html", "404 Not Found", "", ""),
-				("/docs/gone.html", "410 Gone", "", ""),
-				("/docs/available.html", "200 OK", "", "<p><strong>Available</strong></p>"),
-				("/docs/missing.html", "404 Not Found", "", ""),
-			])
+			serve_fixture(
+				listener,
+				&[
+					(
+						"/docs/",
+						"200 OK",
+						"",
+						r#"<a href="missing.html">Missing</a><a href="gone.html">Gone</a><a href="available.html">Available</a>"#,
+					),
+					("/docs/missing.html", "404 Not Found", "", ""),
+					("/docs/gone.html", "410 Gone", "", ""),
+					(
+						"/docs/available.html",
+						"200 OK",
+						"",
+						"<p><strong>Available</strong></p>",
+					),
+					("/docs/missing.html", "404 Not Found", "", ""),
+				],
+			)
 		});
 
 		// -- Exec
@@ -622,10 +695,15 @@ mod tests {
 		// -- Check
 		assert!(result.has_changes());
 		let dest = simple_fs::SPath::from(dest);
-		assert_eq!(std::fs::read_to_string(dest.join("available.md").as_str())?.trim(), "**Available**");
+		assert_eq!(
+			std::fs::read_to_string(dest.join("available.md").as_str())?.trim(),
+			"**Available**"
+		);
 		assert!(!dest.join("available.html").as_std_path().exists());
 		assert!(matches!(missing, Err(Error::HttpStatus(404))));
-		server.join().map_err(|_| "Should finish the HTTP fixture without panicking")??;
+		server
+			.join()
+			.map_err(|_| "Should finish the HTTP fixture without panicking")??;
 		Ok(())
 	}
 
@@ -640,13 +718,21 @@ mod tests {
 		let root = r#"<a href="alias.html">Alias</a><a href="index.html">Explicit index</a>"#;
 		let leaf = "<p>Available</p>";
 		let server = thread::spawn(move || {
-			serve_fixture(listener, &[
-				("/docs/", "200 OK", "", root),
-				("/docs/alias.html", "302 Found", "Location: /docs/\r\n", ""),
-				("/docs/", "200 OK", "", r#"<a href="unexpected.html">Unexpected</a>"#),
-				("/docs/index.html", "200 OK", "", r#"<a href="available.html">Available</a>"#),
-				("/docs/available.html", "200 OK", "", leaf),
-			])
+			serve_fixture(
+				listener,
+				&[
+					("/docs/", "200 OK", "", root),
+					("/docs/alias.html", "302 Found", "Location: /docs/\r\n", ""),
+					("/docs/", "200 OK", "", r#"<a href="unexpected.html">Unexpected</a>"#),
+					(
+						"/docs/index.html",
+						"200 OK",
+						"",
+						r#"<a href="available.html">Available</a>"#,
+					),
+					("/docs/available.html", "200 OK", "", leaf),
+				],
+			)
 		});
 
 		// -- Exec
@@ -656,7 +742,9 @@ mod tests {
 		let dest = simple_fs::SPath::from(dest);
 		assert_eq!(std::fs::read_to_string(dest.join("index.html").as_str())?, root);
 		assert_eq!(std::fs::read_to_string(dest.join("available.html").as_str())?, leaf);
-		server.join().map_err(|_| "Should finish the HTTP fixture without panicking")??;
+		server
+			.join()
+			.map_err(|_| "Should finish the HTTP fixture without panicking")??;
 		Ok(())
 	}
 
@@ -678,7 +766,10 @@ mod tests {
 			stream.set_read_timeout(Some(timeout))?;
 			stream.set_write_timeout(Some(timeout))?;
 			let mut request = BufReader::new(&mut stream).lines();
-			let line = request.next().transpose()?.ok_or_else(|| io::Error::other("Missing request line"))?;
+			let line = request
+				.next()
+				.transpose()?
+				.ok_or_else(|| io::Error::other("Missing request line"))?;
 			assert_eq!(line.split_ascii_whitespace().nth(1), Some(path));
 			for line in request {
 				if line?.is_empty() {

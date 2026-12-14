@@ -5,7 +5,12 @@ use super::*;
 #[test]
 fn test_selection_content_path_accepts_native_and_source_text() -> Result<()> {
 	// -- Exec & Check
-	for raw in ["lib.rs", "src/deeply/nested/mod.rs", ".config/café.md", "reports/100% complete.txt"] {
+	for raw in [
+		"lib.rs",
+		"src/deeply/nested/mod.rs",
+		".config/café.md",
+		"reports/100% complete.txt",
+	] {
 		let source = ContentPath::from_slash_path(raw)?;
 		let native = ContentPath::from_native(Path::new(raw))?;
 
@@ -26,9 +31,26 @@ fn test_selection_content_path_accepts_native_and_source_text() -> Result<()> {
 fn test_selection_content_path_rejects_unsafe_names() -> Result<()> {
 	// -- Exec & Check
 	for raw in [
-		"", ".", "..", "./lib.rs", "/lib.rs", "a/../lib.rs", "a/./lib.rs", "a//lib.rs", "a/",
-		r"a\b.rs", r"\\host\share\file", "C:/lib.rs", "C:lib.rs", "file:stream", "file\0name",
-		"directory./file", "file ", "nul.txt", "nested/COM¹.log", "nested/Lpt9",
+		"",
+		".",
+		"..",
+		"./lib.rs",
+		"/lib.rs",
+		"a/../lib.rs",
+		"a/./lib.rs",
+		"a//lib.rs",
+		"a/",
+		r"a\b.rs",
+		r"\\host\share\file",
+		"C:/lib.rs",
+		"C:lib.rs",
+		"file:stream",
+		"file\0name",
+		"directory./file",
+		"file ",
+		"nul.txt",
+		"nested/COM¹.log",
+		"nested/Lpt9",
 	] {
 		assert!(ContentPath::from_slash_path(raw).is_err(), "accepted {raw:?}");
 	}
@@ -117,9 +139,24 @@ fn test_selection_matches_exclusion_precedence_and_managed_scope() -> Result<()>
 #[test]
 fn test_selection_compile_rejects_malformed_patterns() -> Result<()> {
 	// -- Exec & Check
-	for invalid in ["", "/src/*", "src//*.rs", "../*.rs", "src/**x", "src/***", "[broken", r"src\*.rs"] {
-		for options in [FetchOptions::default().with_include([invalid]), FetchOptions::default().with_exclude([invalid])] {
-			assert!(matches!(Selection::compile(&options), Err(Error::InvalidPattern(_))), "{invalid:?}");
+	for invalid in [
+		"",
+		"/src/*",
+		"src//*.rs",
+		"../*.rs",
+		"src/**x",
+		"src/***",
+		"[broken",
+		r"src\*.rs",
+	] {
+		for options in [
+			FetchOptions::default().with_include([invalid]),
+			FetchOptions::default().with_exclude([invalid]),
+		] {
+			assert!(
+				matches!(Selection::compile(&options), Err(Error::InvalidPattern(_))),
+				"{invalid:?}"
+			);
 		}
 	}
 	assert!(matches!(
@@ -156,7 +193,10 @@ fn test_selection_select_discovered_validates_order_and_completeness() -> Result
 		vec![(child.clone(), ()), (excluded.clone(), ())],
 		vec![(excluded, ()), (child, ())],
 	] {
-		assert!(matches!(selection.select_discovered(Ok(listing)), Err(Error::PathCollision(_))));
+		assert!(matches!(
+			selection.select_discovered(Ok(listing)),
+			Err(Error::PathCollision(_))
+		));
 	}
 
 	Ok(())

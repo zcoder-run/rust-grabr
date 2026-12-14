@@ -1,11 +1,11 @@
 use super::super::destination::{Destination, PUBLICATION_PREFIX, is_redirect, sync_directory, validate_target_names};
+use super::super::operation::{Operation, StagedBatch, StagedPayload};
+use super::super::selection::ContentPath;
+use super::decisions::{Action, Fingerprint, Observation, PlannedFile, fingerprint, observe, plan};
 use super::manifest::{
 	ManagedFile, Manifest, RetrievalMetadata, SourceBinding, deserialize_path, serialize_path, state_io,
 	state_json_error, write_state,
 };
-use super::super::operation::{Operation, StagedBatch, StagedPayload};
-use super::super::selection::ContentPath;
-use super::decisions::{Action, Fingerprint, Observation, PlannedFile, fingerprint, observe, plan};
 use crate::{Error, FetchedFile, Result};
 use serde::{Deserialize, Serialize};
 use simple_fs::SPath;
@@ -105,8 +105,10 @@ pub(crate) fn publish(
 			let (payload, expected) = required_payload(entry, destination)?;
 			let metadata = fs::symlink_metadata(payload.path.as_std_path())
 				.map_err(|error| publication_error(&payload.path, error))?;
-			if is_redirect(&metadata) || !metadata.is_file()
-				|| payload.size != expected.size || fingerprint(operation, &payload.path)? != expected
+			if is_redirect(&metadata)
+				|| !metadata.is_file()
+				|| payload.size != expected.size
+				|| fingerprint(operation, &payload.path)? != expected
 			{
 				return Err(Error::InconsistentSource(entry.path.as_path().clone()));
 			}
@@ -164,10 +166,18 @@ impl Intent {
 		});
 		let token = if matches!(change, Change::Add | Change::Update) {
 			let dir = destination.checked_state_dir()?;
-			let random = Builder::new().prefix("").rand_bytes(TOKEN_LEN).tempfile_in(dir.as_std_path())
+			let random = Builder::new()
+				.prefix("")
+				.rand_bytes(TOKEN_LEN)
+				.tempfile_in(dir.as_std_path())
 				.map_err(|error| state_io(&dir, error))?;
 			let path = SPath::from_std_path(random.path()).map_err(|_| Error::UnsafePath(dir))?;
-			Some(path.file_name().filter(|name| valid_token(name)).ok_or_else(|| Error::UnsafePath(path.clone()))?.into())
+			Some(
+				path.file_name()
+					.filter(|name| valid_token(name))
+					.ok_or_else(|| Error::UnsafePath(path.clone()))?
+					.into(),
+			)
 		} else {
 			None
 		};
@@ -197,7 +207,9 @@ impl Intent {
 			(Change::Prune | Change::Retire, Some(_), None, None) | (Change::Adopt, None, Some(_), None) => true,
 			_ => false,
 		};
-		if self.version != VERSION || self.destination != destination.identity || !valid_transition
+		if self.version != VERSION
+			|| self.destination != destination.identity
+			|| !valid_transition
 			|| self.before.iter().chain(self.after.iter()).any(|file| file.path != self.path)
 			|| validate_target_names([&self.path]).is_err()
 		{
@@ -222,7 +234,10 @@ impl Intent {
 		let parent = target.parent().ok_or_else(|| Error::UnsafePath(target.clone()))?;
 		let token = self.token.as_ref().ok_or_else(|| uncertain(destination, &self.path))?;
 		let witness = parent.join(format!("{PUBLICATION_PREFIX}{token}"));
-		Ok(TemporaryFiles { swap: witness.append_suffix(".swap"), witness })
+		Ok(TemporaryFiles {
+			swap: witness.append_suffix(".swap"),
+			witness,
+		})
 	}
 }
 
@@ -239,7 +254,8 @@ fn read_intent(destination: &Destination, source: &SourceBinding) -> Result<Opti
 		Err(error) => return Err(state_io(&path, error)),
 	}
 	let file = File::open(path.as_std_path()).map_err(|error| state_io(&path, error))?;
-	let intent: Intent = serde_json::from_reader(BufReader::new(file)).map_err(|error| state_json_error(&path, error))?;
+	let intent: Intent =
+		serde_json::from_reader(BufReader::new(file)).map_err(|error| state_json_error(&path, error))?;
 	intent.validate(destination, source, &path)?;
 	Ok(Some(intent))
 }
@@ -271,7 +287,11 @@ fn apply(
 			let (payload, expected) = required_payload(entry, destination)?;
 			let parent = destination.ensure_target_parent(&intent.path)?;
 			let files = intent.temporary_files(destination)?;
-			let mut output = match OpenOptions::new().write(true).create_new(true).open(files.witness.as_std_path()) {
+			let mut output = match OpenOptions::new()
+				.write(true)
+				.create_new(true)
+				.open(files.witness.as_std_path())
+			{
 				Ok(file) => file,
 				Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
 					// This file was not created by this operation. Never clean it up as our witness.
@@ -310,9 +330,15 @@ fn apply(
 	Ok(())
 }
 
-fn required_payload<'a>(entry: &PlannedFile<'a>, destination: &Destination) -> Result<(&'a StagedPayload, Fingerprint)> {
+fn required_payload<'a>(
+	entry: &PlannedFile<'a>,
+	destination: &Destination,
+) -> Result<(&'a StagedPayload, Fingerprint)> {
 	let source = entry.source.ok_or_else(|| uncertain(destination, entry.path))?;
-	let payload = source.payload.as_ref().ok_or_else(|| Error::InconsistentSource(entry.path.as_path().clone()))?;
+	let payload = source
+		.payload
+		.as_ref()
+		.ok_or_else(|| Error::InconsistentSource(entry.path.as_path().clone()))?;
 	Ok((payload, Fingerprint::from(source)))
 }
 
@@ -337,7 +363,8 @@ fn copy_verified(
 			Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
 			Err(error) => return Err(publication_error(&payload.path, error)),
 		};
-		size = size.checked_add(u64::try_from(count).map_err(|_| Error::AccountingOverflow)?)
+		size = size
+			.checked_add(u64::try_from(count).map_err(|_| Error::AccountingOverflow)?)
 			.ok_or(Error::AccountingOverflow)?;
 		if size > expected.size {
 			return Err(inconsistent());
@@ -363,7 +390,9 @@ fn require_prior(operation: &Operation, destination: &Destination, manifest: &Ma
 }
 
 fn confirm(destination: &Destination, manifest: &mut Manifest, intent: &Intent) -> Result<()> {
-	let index = manifest.files.binary_search_by(|file| file.path.as_path().as_str().cmp(intent.path.as_path().as_str()));
+	let index = manifest
+		.files
+		.binary_search_by(|file| file.path.as_path().as_str().cmp(intent.path.as_path().as_str()));
 	match (index, &intent.after) {
 		(Ok(index), Some(file)) => manifest.files[index] = file.clone(),
 		(Err(index), Some(file)) => manifest.files.insert(index, file.clone()),
@@ -412,12 +441,17 @@ fn clear_journal(destination: &Destination) -> Result<()> {
 }
 
 fn baseline<'a>(manifest: &'a Manifest, path: &ContentPath) -> Option<&'a ManagedFile> {
-	let index = manifest.files.binary_search_by(|file| file.path.as_path().as_str().cmp(path.as_path().as_str())).ok()?;
+	let index = manifest
+		.files
+		.binary_search_by(|file| file.path.as_path().as_str().cmp(path.as_path().as_str()))
+		.ok()?;
 	manifest.files.get(index)
 }
 
 fn observation(file: Option<&ManagedFile>) -> Observation {
-	file.map_or(Observation::Missing, |file| Observation::Regular(Fingerprint::from(file)))
+	file.map_or(Observation::Missing, |file| {
+		Observation::Regular(Fingerprint::from(file))
+	})
 }
 
 fn regular_exists(path: &SPath) -> Result<bool> {
@@ -430,7 +464,8 @@ fn regular_exists(path: &SPath) -> Result<bool> {
 }
 
 fn same_regular_file(left: &SPath, right: &SPath) -> Result<bool> {
-	Ok(regular_exists(left)? && regular_exists(right)?
+	Ok(regular_exists(left)?
+		&& regular_exists(right)?
 		&& same_file::is_same_file(left.as_std_path(), right.as_std_path())
 			.map_err(|error| publication_error(left, error))?)
 }
@@ -449,11 +484,17 @@ fn uncertain(destination: &Destination, path: &ContentPath) -> Error {
 }
 
 fn destination_changed(path: &SPath) -> Error {
-	publication_error(path, io::Error::other("destination changed after synchronization planning"))
+	publication_error(
+		path,
+		io::Error::other("destination changed after synchronization planning"),
+	)
 }
 
 fn publication_error(path: &SPath, source: io::Error) -> Error {
-	Error::PublicationFailed { path: path.clone(), source }
+	Error::PublicationFailed {
+		path: path.clone(),
+		source,
+	}
 }
 
 // endregion: --- Support

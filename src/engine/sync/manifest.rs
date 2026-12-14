@@ -110,8 +110,7 @@ pub(crate) fn write_state(
 	let dir = checked_dir(destination)?;
 	let path = dir.join(name);
 	let mut temp = NamedTempFile::new_in(dir.as_std_path()).map_err(|err| state_io(&path, err))?;
-	serde_json::to_writer_pretty(temp.as_file_mut(), value)
-		.map_err(|err| state_json_error(&path, err))?;
+	serde_json::to_writer_pretty(temp.as_file_mut(), value).map_err(|err| state_json_error(&path, err))?;
 	temp.write_all(b"\n").map_err(|err| state_io(&path, err))?;
 	temp.as_file().sync_all().map_err(|err| state_io(&path, err))?;
 	checked_dir(destination)?;
@@ -123,15 +122,27 @@ pub(crate) fn write_state(
 impl SourceBinding {
 	pub(crate) fn local(resolved: &SPath, is_directory: bool) -> Result<Self> {
 		if !resolved.is_absolute() {
-			return Err(Error::InvalidConfiguration("local binding requires a resolved absolute source path".into()));
+			return Err(Error::InvalidConfiguration(
+				"local binding requires a resolved absolute source path".into(),
+			));
 		}
-		let kind = if is_directory { SourceKind::LocalDirectory } else { SourceKind::LocalFile };
-		Ok(Self { kind, digest: identity_digest([resolved.as_str()]) })
+		let kind = if is_directory {
+			SourceKind::LocalDirectory
+		} else {
+			SourceKind::LocalFile
+		};
+		Ok(Self {
+			kind,
+			digest: identity_digest([resolved.as_str()]),
+		})
 	}
 
 	pub(crate) fn http(requested: &str) -> Result<Self> {
 		let url = normalized_web_url(requested, true)?;
-		Ok(Self { kind: SourceKind::Http, digest: identity_digest([url.as_str()]) })
+		Ok(Self {
+			kind: SourceKind::Http,
+			digest: identity_digest([url.as_str()]),
+		})
 	}
 
 	pub(crate) fn git(repository: &str, selection: GitSelection<'_>) -> Result<Self> {
@@ -140,9 +151,16 @@ impl SourceBinding {
 			GitSelection::Repository => (SourceKind::GitRepository, ""),
 			GitSelection::Tree(root) if !root.is_empty() => (SourceKind::GitTree, root),
 			GitSelection::File(path) if !path.is_empty() => (SourceKind::GitFile, path),
-			_ => return Err(Error::InvalidConfiguration("Git selection requires a repository-relative path".into())),
+			_ => {
+				return Err(Error::InvalidConfiguration(
+					"Git selection requires a repository-relative path".into(),
+				));
+			}
 		};
-		Ok(Self { kind, digest: identity_digest([url.as_str(), root]) })
+		Ok(Self {
+			kind,
+			digest: identity_digest([url.as_str(), root]),
+		})
 	}
 
 	pub(crate) fn s3(endpoint: &str, bucket: &str, selection: S3Selection<'_>) -> Result<Self> {
@@ -208,8 +226,10 @@ impl Manifest {
 			return Err(Error::InvalidState(path.clone()));
 		}
 		if let RetrievalMetadata::Git { commit, .. } = &self.retrieval
-			&& (!matches!(self.source.kind, SourceKind::GitRepository | SourceKind::GitTree | SourceKind::GitFile)
-				|| !valid_commit(commit))
+			&& (!matches!(
+				self.source.kind,
+				SourceKind::GitRepository | SourceKind::GitTree | SourceKind::GitFile
+			) || !valid_commit(commit))
 		{
 			return Err(Error::InvalidState(path.clone()));
 		}
@@ -218,7 +238,8 @@ impl Manifest {
 		check_path_collisions(paths())
 			.and_then(|()| validate_target_names(paths()))
 			.map_err(|_| Error::InvalidState(path.clone()))?;
-		self.files.sort_unstable_by(|left, right| left.path.as_path().as_str().cmp(right.path.as_path().as_str()));
+		self.files
+			.sort_unstable_by(|left, right| left.path.as_path().as_str().cmp(right.path.as_path().as_str()));
 		Ok(())
 	}
 }
@@ -231,8 +252,8 @@ fn read_manifest(path: &SPath, destination: &Destination, source: &SourceBinding
 		Err(err) => return Err(state_io(path, err)),
 	}
 	let file = File::open(path.as_std_path()).map_err(|err| state_io(path, err))?;
-	let mut manifest: Manifest = serde_json::from_reader(BufReader::new(file))
-		.map_err(|err| state_json_error(path, err))?;
+	let mut manifest: Manifest =
+		serde_json::from_reader(BufReader::new(file)).map_err(|err| state_json_error(path, err))?;
 	manifest.validate(path, destination)?;
 	if &manifest.source != source {
 		return Err(Error::SourceMismatch(path.clone()));
@@ -263,21 +284,28 @@ fn normalized_web_url(raw: &str, retain_userinfo: bool) -> Result<Url> {
 }
 
 fn valid_commit(commit: &str) -> bool {
-	matches!(commit.len(), 40 | 64)
-		&& commit.bytes().all(|byte| byte.is_ascii_digit() || matches!(byte, b'a'..=b'f'))
+	matches!(commit.len(), 40 | 64) && commit.bytes().all(|byte| byte.is_ascii_digit() || matches!(byte, b'a'..=b'f'))
 }
 
-pub(crate) fn serialize_path<S: Serializer>(path: &ContentPath, serializer: S) -> core::result::Result<S::Ok, S::Error> {
+pub(crate) fn serialize_path<S: Serializer>(
+	path: &ContentPath,
+	serializer: S,
+) -> core::result::Result<S::Ok, S::Error> {
 	serializer.serialize_str(path.as_path().as_str())
 }
 
-pub(crate) fn deserialize_path<'de, D: Deserializer<'de>>(deserializer: D) -> core::result::Result<ContentPath, D::Error> {
+pub(crate) fn deserialize_path<'de, D: Deserializer<'de>>(
+	deserializer: D,
+) -> core::result::Result<ContentPath, D::Error> {
 	let raw = String::deserialize(deserializer)?;
 	ContentPath::from_slash_path(&raw).map_err(|_| serde::de::Error::custom("invalid managed path"))
 }
 
 pub(crate) fn state_io(path: &SPath, source: io::Error) -> Error {
-	Error::Filesystem { path: path.clone(), source }
+	Error::Filesystem {
+		path: path.clone(),
+		source,
+	}
 }
 
 pub(crate) fn state_json_error(path: &SPath, error: serde_json::Error) -> Error {

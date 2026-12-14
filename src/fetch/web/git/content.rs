@@ -1,6 +1,6 @@
-use crate::engine::{Destination, Discovery, FetchTarget, Operation, RetrievalMetadata, SourceFile, ContentPath};
 use super::command::GitWorkspace;
-use super::source::{is_oid, ResolvedGit};
+use super::source::{ResolvedGit, is_oid};
+use crate::engine::{ContentPath, Destination, Discovery, FetchTarget, Operation, RetrievalMetadata, SourceFile};
 use crate::{Error, ResourceKind, Result};
 use simple_fs::SPath;
 use std::fs::File;
@@ -22,12 +22,23 @@ pub(crate) fn target(operation: &Operation, dest_dir: &SPath, git: &ResolvedGit)
 		source.push('#');
 		source.push_str(root.as_path().as_str());
 	}
-	Ok(FetchTarget { destination, binding: git.binding.clone(), source, kind: git.kind })
+	Ok(FetchTarget {
+		destination,
+		binding: git.binding.clone(),
+		source,
+		kind: git.kind,
+	})
 }
 
 pub(crate) fn discover(operation: &Operation, git: ResolvedGit) -> Result<Discovery<GitBlob>> {
 	operation.check_deadline()?;
-	let ResolvedGit { workspace, root, kind, retrieval, .. } = git;
+	let ResolvedGit {
+		workspace,
+		root,
+		kind,
+		retrieval,
+		..
+	} = git;
 	let RetrievalMetadata::Git { commit, .. } = &retrieval else {
 		return Err(Error::GitRetrievalFailed);
 	};
@@ -48,7 +59,12 @@ pub(crate) fn discover(operation: &Operation, git: ResolvedGit) -> Result<Discov
 
 	let single = if kind == ResourceKind::GitFile { root } else { None };
 	let files = parse_listing(operation, workspace, &listing, commit.len(), single)?;
-	Ok(Discovery { files, retrieval, unselected_bytes_transferred: 0, cache_staged: None })
+	Ok(Discovery {
+		files,
+		retrieval,
+		unselected_bytes_transferred: 0,
+		cache_staged: None,
+	})
 }
 
 /// Extracts bytes directly from Git objects, without checkout, filters, or hooks.
@@ -69,7 +85,11 @@ fn parse_listing(
 ) -> Result<Vec<(ContentPath, SourceFile<GitBlob>)>> {
 	let mut files = Vec::new();
 	if listing.is_empty() {
-		return if single.is_some() { Err(Error::GitPathUnavailable) } else { Ok(files) };
+		return if single.is_some() {
+			Err(Error::GitPathUnavailable)
+		} else {
+			Ok(files)
+		};
 	}
 	let records = listing.strip_suffix(b"\0").ok_or(Error::GitRetrievalFailed)?;
 	if single.is_some() && records.contains(&0) {
@@ -81,9 +101,13 @@ fn parse_listing(
 		let record = std::str::from_utf8(record).map_err(|_| Error::GitRetrievalFailed)?;
 		let (metadata, name) = record.split_once('\t').ok_or(Error::GitRetrievalFailed)?;
 		let mut fields = metadata.split_ascii_whitespace();
-		let (Some(mode), Some(kind), Some(oid), Some(size), None) =
-			(fields.next(), fields.next(), fields.next(), fields.next(), fields.next())
-		else {
+		let (Some(mode), Some(kind), Some(oid), Some(size), None) = (
+			fields.next(),
+			fields.next(),
+			fields.next(),
+			fields.next(),
+			fields.next(),
+		) else {
 			return Err(Error::GitRetrievalFailed);
 		};
 		if oid.len() != oid_len || !is_oid(oid) || single.is_some_and(|path| name != path) {
@@ -102,8 +126,18 @@ fn parse_listing(
 		} else {
 			ContentPath::from_slash_path(name)?
 		};
-		let value = GitBlob { workspace: Arc::clone(&workspace), oid: oid.to_owned(), size };
-		files.push((path, SourceFile { exact_size: Some(size), value }));
+		let value = GitBlob {
+			workspace: Arc::clone(&workspace),
+			oid: oid.to_owned(),
+			size,
+		};
+		files.push((
+			path,
+			SourceFile {
+				exact_size: Some(size),
+				value,
+			},
+		));
 	}
 	Ok(files)
 }

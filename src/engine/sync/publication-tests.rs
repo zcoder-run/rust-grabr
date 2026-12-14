@@ -14,23 +14,40 @@ fn test_publication_publish_applies_content_and_ownership_changes() -> Result<()
 	let (destination, source) = fixture("test_publication_publish_applies_content_and_ownership_changes")?;
 	let options = FetchOptions::default().with_prune(true).with_adopt_existing(true);
 	let operation = Operation::new(options)?;
-	let initial = stage(&operation, &destination, &[("update", b"old"), ("prune", b"old"), ("reconcile", b"old")])?;
+	let initial = stage(
+		&operation,
+		&destination,
+		&[("update", b"old"), ("prune", b"old"), ("reconcile", b"old")],
+	)?;
 	publish(&operation, &destination, &source, &initial, RetrievalMetadata::None)?;
 	fs::write(destination.root.join("adopt").as_std_path(), b"same")?;
 	fs::write(destination.root.join("reconcile").as_std_path(), b"new")?;
-	let next = stage(&operation, &destination, &[
-		("update", b"new"), ("adopt", b"same"), ("nested/add", b"new"), ("reconcile", b"new"),
-	])?;
+	let next = stage(
+		&operation,
+		&destination,
+		&[
+			("update", b"new"),
+			("adopt", b"same"),
+			("nested/add", b"new"),
+			("reconcile", b"new"),
+		],
+	)?;
 
 	// -- Exec
 	let reports = publish(&operation, &destination, &source, &next, RetrievalMetadata::None)?;
 
 	// -- Check
 	let statuses: Vec<_> = reports.iter().map(|file| (file.path.as_str(), file.status)).collect();
-	assert_eq!(statuses, [
-		("adopt", FileStatus::Adopted), ("nested/add", FileStatus::Added), ("prune", FileStatus::Removed),
-		("reconcile", FileStatus::Unchanged), ("update", FileStatus::Updated),
-	]);
+	assert_eq!(
+		statuses,
+		[
+			("adopt", FileStatus::Adopted),
+			("nested/add", FileStatus::Added),
+			("prune", FileStatus::Removed),
+			("reconcile", FileStatus::Unchanged),
+			("update", FileStatus::Updated),
+		]
+	);
 	assert_eq!(fs::read(destination.root.join("nested/add").as_std_path())?, b"new");
 	assert_eq!(fs::read(destination.root.join("update").as_std_path())?, b"new");
 	assert!(!destination.root.join("prune").exists());
@@ -56,7 +73,11 @@ fn test_publication_publish_validates_all_payloads_before_mutation() -> Result<(
 	let initial = stage(&operation, &destination, &[("old", b"old")])?;
 	publish(&operation, &destination, &source, &initial, RetrievalMetadata::None)?;
 	let next = stage(&operation, &destination, &[("a", b"one"), ("z", b"two")])?;
-	let payload = next.files.last().and_then(|file| file.payload.as_ref()).ok_or("Should have a staged payload")?;
+	let payload = next
+		.files
+		.last()
+		.and_then(|file| file.payload.as_ref())
+		.ok_or("Should have a staged payload")?;
 	fs::write(payload.path.as_std_path(), b"bad")?;
 
 	// -- Exec
@@ -81,7 +102,10 @@ fn test_publication_recover_cancels_unapplied_intent_and_keeps_earlier_work() ->
 	let next = stage(&operation, &destination, &[("z", b"later")])?;
 	let manifest = Manifest::load(&destination, &source)?;
 	let actions = plan(&operation, &destination, &manifest, &next)?;
-	let entry = actions.iter().find(|entry| entry.action == Action::Add).ok_or("Should plan an addition")?;
+	let entry = actions
+		.iter()
+		.find(|entry| entry.action == Action::Add)
+		.ok_or("Should plan an addition")?;
 	let intent = Intent::from_plan(&destination, &source, entry)?.ok_or("Should have intent")?;
 	begin(&destination, &intent)?;
 	let files = intent.temporary_files(&destination)?;
@@ -103,7 +127,8 @@ fn test_publication_recover_cancels_unapplied_intent_and_keeps_earlier_work() ->
 #[test]
 fn test_publication_recover_confirms_installed_content_before_manifest_confirmation() -> Result<()> {
 	// -- Setup & Fixtures
-	let (destination, source) = fixture("test_publication_recover_confirms_installed_content_before_manifest_confirmation")?;
+	let (destination, source) =
+		fixture("test_publication_recover_confirms_installed_content_before_manifest_confirmation")?;
 	let operation = Operation::new(FetchOptions::default())?;
 	let initial = stage(&operation, &destination, &[("update", b"old")])?;
 	publish(&operation, &destination, &source, &initial, RetrievalMetadata::None)?;
@@ -113,7 +138,10 @@ fn test_publication_recover_confirms_installed_content_before_manifest_confirmat
 	for expected_action in [Action::Add, Action::Update] {
 		let manifest = Manifest::load(&destination, &source)?;
 		let actions = plan(&operation, &destination, &manifest, &next)?;
-		let entry = actions.iter().find(|entry| entry.action == expected_action).ok_or("Should plan a content change")?;
+		let entry = actions
+			.iter()
+			.find(|entry| entry.action == expected_action)
+			.ok_or("Should plan a content change")?;
 		let intent = Intent::from_plan(&destination, &source, entry)?.ok_or("Should have intent")?;
 		begin(&destination, &intent)?;
 		apply(&operation, &destination, &manifest, &intent, entry)?;
@@ -140,12 +168,18 @@ fn test_publication_recover_rejects_ambiguous_local_changes() -> Result<()> {
 
 	// -- Exec & Check
 	for (action, bytes) in [(Action::Add, &b"new"[..]), (Action::Prune, &b"local"[..])] {
-		let entry = actions.iter().find(|entry| entry.action == action).ok_or("Should plan the action")?;
+		let entry = actions
+			.iter()
+			.find(|entry| entry.action == action)
+			.ok_or("Should plan the action")?;
 		let intent = Intent::from_plan(&destination, &source, entry)?.ok_or("Should have intent")?;
 		begin(&destination, &intent)?;
 		let target = target_path(&destination, entry.path);
 		fs::write(target.as_std_path(), bytes)?;
-		assert!(matches!(recover(&operation, &destination, &source), Err(Error::UncertainPublication(_))));
+		assert!(matches!(
+			recover(&operation, &destination, &source),
+			Err(Error::UncertainPublication(_))
+		));
 		assert_eq!(fs::read(target.as_std_path())?, bytes);
 		assert_eq!(Manifest::load(&destination, &source)?, manifest);
 		assert!(destination.state_dir.join(JOURNAL).is_file());
@@ -199,7 +233,11 @@ fn test_publication_recover_after_process_exit() -> Result<()> {
 		.args(["test_publication_recover_process_child"])
 		.env("GRABR_TEST_PUBLICATION_DESTINATION", root.as_str())
 		.status()?;
-	assert_eq!(child.code(), Some(73), "Child should exit after replacement and before confirmation");
+	assert_eq!(
+		child.code(),
+		Some(73),
+		"Child should exit after replacement and before confirmation"
+	);
 	assert!(journal.is_file());
 	assert_eq!(fs::read(root.join("item").as_std_path())?, b"new");
 	assert!(!root.join("later").exists());
@@ -231,7 +269,10 @@ fn test_publication_recover_process_child() -> Result<()> {
 	let manifest = Manifest::load(&destination, &source)?;
 	let batch = stage(&operation, &destination, &[("item", b"new"), ("later", b"later")])?;
 	let actions = plan(&operation, &destination, &manifest, &batch)?;
-	let entry = actions.iter().find(|entry| entry.action == Action::Update).ok_or("Should plan an update")?;
+	let entry = actions
+		.iter()
+		.find(|entry| entry.action == Action::Update)
+		.ok_or("Should plan an update")?;
 	let intent = Intent::from_plan(&destination, &source, entry)?.ok_or("Should have an intent")?;
 
 	// -- Exec
@@ -256,15 +297,33 @@ fn fixture(name: &str) -> Result<(Arc<Destination>, SourceBinding)> {
 	Ok((Arc::new(destination), source))
 }
 
-fn stage(operation: &Operation, destination: &Arc<Destination>, files: &[(&str, &'static [u8])]) -> Result<StagedBatch> {
-	let discovered = files.iter().map(|&(name, bytes)| -> crate::Result<_> {
-		Ok((ContentPath::from_slash_path(name)?, SourceFile { exact_size: None, value: bytes }))
-	}).collect();
+fn stage(
+	operation: &Operation,
+	destination: &Arc<Destination>,
+	files: &[(&str, &'static [u8])],
+) -> Result<StagedBatch> {
+	let discovered = files
+		.iter()
+		.map(|&(name, bytes)| -> crate::Result<_> {
+			Ok((
+				ContentPath::from_slash_path(name)?,
+				SourceFile {
+					exact_size: None,
+					value: bytes,
+				},
+			))
+		})
+		.collect();
 	let selected = operation.select(discovered)?;
 	let runtime = tokio::runtime::Builder::new_current_thread().enable_time().build()?;
-	Ok(runtime.block_on(operation.stage(Arc::clone(destination), selected, |bytes| {
-		Ok(Content::Read { reader: Cursor::new(bytes), transferred: true })
-	}))?)
+	Ok(
+		runtime.block_on(operation.stage(Arc::clone(destination), selected, |bytes| {
+			Ok(Content::Read {
+				reader: Cursor::new(bytes),
+				transferred: true,
+			})
+		}))?,
+	)
 }
 
 // endregion: --- Test Support

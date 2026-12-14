@@ -10,7 +10,10 @@ type Result<T> = core::result::Result<T, Box<dyn std::error::Error>>;
 #[test]
 fn test_operation_select_enforces_limits_after_filtering() -> Result<()> {
 	// -- Setup & Fixtures
-	let options = FetchOptions::default().with_include(["*.md"]).with_max_files(2).with_max_size(6);
+	let options = FetchOptions::default()
+		.with_include(["*.md"])
+		.with_max_files(2)
+		.with_max_size(6);
 	let operation = Operation::new(options.clone())?;
 	let listing = || -> Result<_> {
 		Ok(vec![
@@ -31,9 +34,15 @@ fn test_operation_select_enforces_limits_after_filtering() -> Result<()> {
 		assert!(operation.select(Ok(listing()?)).is_ok());
 	}
 	let too_many = Operation::new(options.clone().with_max_files(1))?;
-	assert!(matches!(too_many.select(Ok(listing()?)), Err(Error::MaxFilesExceeded { limit: 1, actual: 2 })));
+	assert!(matches!(
+		too_many.select(Ok(listing()?)),
+		Err(Error::MaxFilesExceeded { limit: 1, actual: 2 })
+	));
 	let too_large = Operation::new(options.with_max_size(5))?;
-	assert!(matches!(too_large.select(Ok(listing()?)), Err(Error::MaxSizeExceeded { limit: 5, actual: 6 })));
+	assert!(matches!(
+		too_large.select(Ok(listing()?)),
+		Err(Error::MaxSizeExceeded { limit: 5, actual: 6 })
+	));
 	Ok(())
 }
 
@@ -75,9 +84,30 @@ fn test_operation_stage_distinguishes_logical_staged_and_transferred_bytes() -> 
 	fs::write(manifest.as_std_path(), b"durable state")?;
 	let operation = Operation::new(FetchOptions::default().with_max_size(9))?;
 	let selected = operation.select(Ok(vec![
-		entry("z.md", None, Content::Read { reader: Cursor::new(&b"new"[..]), transferred: true })?,
-		entry("a.md", Some(4), Content::Verified { size: 4, hash: blake3::hash(b"same") })?,
-		entry("b.md", Some(2), Content::Read { reader: Cursor::new(&b"ok"[..]), transferred: false })?,
+		entry(
+			"z.md",
+			None,
+			Content::Read {
+				reader: Cursor::new(&b"new"[..]),
+				transferred: true,
+			},
+		)?,
+		entry(
+			"a.md",
+			Some(4),
+			Content::Verified {
+				size: 4,
+				hash: blake3::hash(b"same"),
+			},
+		)?,
+		entry(
+			"b.md",
+			Some(2),
+			Content::Read {
+				reader: Cursor::new(&b"ok"[..]),
+				transferred: false,
+			},
+		)?,
 	]))?;
 
 	// -- Exec
@@ -126,7 +156,10 @@ fn test_operation_stage_shares_budget_across_workers() -> Result<()> {
 		if *reader.get_ref() != b"56" {
 			start.wait();
 		}
-		Ok(Content::Read { reader, transferred: true })
+		Ok(Content::Read {
+			reader,
+			transferred: true,
+		})
 	}));
 
 	// -- Check
@@ -167,7 +200,10 @@ fn test_operation_stage_bounds_active_work_and_preserves_order() -> Result<()> {
 		if index == 2 {
 			b_finished.store(true, Ordering::Release);
 		}
-		Ok(Content::Read { reader: Cursor::new([index as u8]), transferred: true })
+		Ok(Content::Read {
+			reader: Cursor::new([index as u8]),
+			transferred: true,
+		})
 	}))?;
 
 	// -- Check
@@ -190,7 +226,10 @@ fn test_operation_stage_rejects_bad_sizes_without_touching_destination() -> Resu
 	for size in [0, 2] {
 		let selected = operation.select(Ok(vec![entry("a", Some(size), ())?]))?;
 		let result = runtime.block_on(operation.stage(Arc::clone(&destination), selected, |_| {
-			Ok(Content::Read { reader: Cursor::new(b"x"), transferred: true })
+			Ok(Content::Read {
+				reader: Cursor::new(b"x"),
+				transferred: true,
+			})
 		}));
 		assert!(matches!(result, Err(Error::InconsistentSource(_))));
 		assert_eq!(fs::read(published.as_std_path())?, b"installed");
@@ -200,13 +239,19 @@ fn test_operation_stage_rejects_bad_sizes_without_touching_destination() -> Resu
 	let zero = Operation::new(FetchOptions::default().with_max_size(0))?;
 	let selected = zero.select(Ok(vec![entry("a", None, ())?]))?;
 	let result = runtime.block_on(zero.stage(Arc::clone(&destination), selected, |_| {
-		Ok(Content::Read { reader: Cursor::new(b"x"), transferred: true })
+		Ok(Content::Read {
+			reader: Cursor::new(b"x"),
+			transferred: true,
+		})
 	}));
 	assert!(matches!(result, Err(Error::MaxSizeExceeded { limit: 0, actual: 1 })));
 
 	let selected = operation.select(Ok(vec![entry("a", None, ())?]))?;
 	let result = runtime.block_on(operation.stage(Arc::clone(&destination), selected, |_| {
-		Ok(Content::Read { reader: BrokenReader, transferred: true })
+		Ok(Content::Read {
+			reader: BrokenReader,
+			transferred: true,
+		})
 	}));
 	assert!(matches!(result, Err(Error::Io(_))));
 	assert_eq!(fs::read(published.as_std_path())?, b"installed");
@@ -227,7 +272,10 @@ fn test_operation_deadline_stops_work() -> Result<()> {
 	// -- Exec
 	let result = runtime.block_on(operation.stage(destination, selected, move |_| {
 		worker_opened.store(true, Ordering::Relaxed);
-		Ok(Content::Read { reader: Cursor::new(b"x"), transferred: true })
+		Ok(Content::Read {
+			reader: Cursor::new(b"x"),
+			transferred: true,
+		})
 	}));
 
 	// -- Check

@@ -64,13 +64,16 @@ fn test_fetch_local_directory_sync_and_prune() -> Result<()> {
 	let pruned = runtime.block_on(fetch_local(params.with_include(["**/*.md"]).with_prune(true)))?;
 
 	// -- Check
-	assert_eq!(statuses(&retained), [
-		("add.md", FileStatus::Added),
-		("edit.md", FileStatus::Conflict),
-		("nested/update.md", FileStatus::Updated),
-		("old.md", FileStatus::Retained),
-		("restore.md", FileStatus::Added),
-	]);
+	assert_eq!(
+		statuses(&retained),
+		[
+			("add.md", FileStatus::Added),
+			("edit.md", FileStatus::Conflict),
+			("nested/update.md", FileStatus::Updated),
+			("old.md", FileStatus::Retained),
+			("restore.md", FileStatus::Added),
+		]
+	);
 	assert_eq!(retained.stats.bytes_transferred, 12);
 	assert_eq!(pruned.stats.removed, 1);
 	assert_eq!(pruned.stats.conflicts, 1);
@@ -105,7 +108,10 @@ fn test_fetch_local_adoption_and_reconciliation() -> Result<()> {
 	let updated = runtime.block_on(fetch_local(params))?;
 
 	// -- Check
-	assert_eq!(conflict.files.first().ok_or("Should report a conflict")?.conflict, Some(ConflictReason::UnmanagedDestination));
+	assert_eq!(
+		conflict.files.first().ok_or("Should report a conflict")?.conflict,
+		Some(ConflictReason::UnmanagedDestination)
+	);
 	assert_eq!(adopted.stats.adopted, 1);
 	assert!(!adopted.has_changes());
 	assert_eq!(reconciled.stats.unchanged, 1);
@@ -209,7 +215,10 @@ fn test_fetch_local_skips_nested_symlinks_and_rejects_explicit_symlinks() -> Res
 			Err(Error::UnsafePath(_)),
 		));
 	}
-	let aliased_parent = runtime.block_on(fetch_local(FetchLocalParams::new(alias.join("file"), root.join("single"))))?;
+	let aliased_parent = runtime.block_on(fetch_local(FetchLocalParams::new(
+		alias.join("file"),
+		root.join("single"),
+	)))?;
 	assert_eq!(aliased_parent.kind, ResourceKind::LocalFile);
 	let result = runtime.block_on(fetch_local(FetchLocalParams::new(source, dest.clone())))?;
 	assert_eq!(result.kind, ResourceKind::LocalDir);
@@ -226,7 +235,10 @@ fn fixture(name: &str) -> Result<(Runtime, SPath)> {
 	let pid = std::process::id();
 	let path = SPath::new("tests-data/.tmp").join(name).join(format!("{pid}-{stamp}"));
 	ensure_dir(&path)?;
-	Ok((Builder::new_current_thread().enable_time().build()?, path.canonicalize()?))
+	Ok((
+		Builder::new_current_thread().enable_time().build()?,
+		path.canonicalize()?,
+	))
 }
 
 fn statuses(result: &FetchResult) -> Vec<(&str, FileStatus)> {

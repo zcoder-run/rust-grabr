@@ -1,9 +1,9 @@
+use super::{media_is_html, single_header};
 use crate::Result;
 use crate::engine::{
-	deserialize_path, is_redirect, serialize_path, validate_target_names, write_state, ContentPath, Destination,
-	Operation, StagedFile,
+	ContentPath, Destination, Operation, StagedFile, deserialize_path, is_redirect, serialize_path,
+	validate_target_names, write_state,
 };
-use super::{media_is_html, single_header};
 use reqwest::RequestBuilder;
 use reqwest::header::{
 	CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_TYPE, ETAG, HeaderMap, HeaderName, HeaderValue, IF_MODIFIED_SINCE,
@@ -150,7 +150,9 @@ impl CacheRecord {
 			};
 			let dir = destination.checked_cache_dir()?;
 			let workspace = TempDir::new_in(dir.as_std_path())?;
-			let temporary = SPath::from_std_path(workspace.path()).map_err(crate::Error::custom_from_err)?.join(BODY);
+			let temporary = SPath::from_std_path(workspace.path())
+				.map_err(crate::Error::custom_from_err)?
+				.join(BODY);
 			fs::hard_link(payload.path.as_std_path(), temporary.as_std_path())?;
 			fs::rename(temporary.as_std_path(), dir.join(BODY).as_std_path())?;
 			write_state(destination, RECORD, &record, Destination::checked_cache_dir)
@@ -171,9 +173,14 @@ impl Validator {
 		if !cacheable(headers) {
 			return None;
 		}
-		single_header(headers, ETAG).map(|value| Self::ETag(value.to_owned())).filter(Self::valid)
-			.or_else(|| single_header(headers, LAST_MODIFIED)
-				.map(|value| Self::LastModified(value.to_owned())).filter(Self::valid))
+		single_header(headers, ETAG)
+			.map(|value| Self::ETag(value.to_owned()))
+			.filter(Self::valid)
+			.or_else(|| {
+				single_header(headers, LAST_MODIFIED)
+					.map(|value| Self::LastModified(value.to_owned()))
+					.filter(Self::valid)
+			})
 	}
 
 	pub(crate) fn apply(&self, request: RequestBuilder) -> RequestBuilder {
@@ -196,9 +203,10 @@ impl Validator {
 		match self {
 			Self::ETag(value) => {
 				let quoted = value.strip_prefix("W/").unwrap_or(value);
-				quoted.strip_prefix('"').and_then(|tag| tag.strip_suffix('"')).is_some_and(|tag| {
-					tag.bytes().all(|byte| byte == b'!' || (b'#'..=b'~').contains(&byte))
-				})
+				quoted
+					.strip_prefix('"')
+					.and_then(|tag| tag.strip_suffix('"'))
+					.is_some_and(|tag| tag.bytes().all(|byte| byte == b'!' || (b'#'..=b'~').contains(&byte)))
 			}
 			Self::LastModified(value) => httpdate::parse_http_date(value).is_ok(),
 		}
@@ -220,9 +228,13 @@ impl Validator {
 
 fn cacheable(headers: &HeaderMap) -> bool {
 	!headers.get_all(CACHE_CONTROL).iter().any(|value| {
-		value.to_str().map_or(true, |value| value.split(',').any(|item| item.trim().eq_ignore_ascii_case("no-store")))
+		value.to_str().map_or(true, |value| {
+			value.split(',').any(|item| item.trim().eq_ignore_ascii_case("no-store"))
+		})
 	}) && !headers.get_all(VARY).iter().any(|value| {
-		value.to_str().map_or(true, |value| value.split(',').any(|item| item.trim() == "*"))
+		value
+			.to_str()
+			.map_or(true, |value| value.split(',').any(|item| item.trim() == "*"))
 	})
 }
 

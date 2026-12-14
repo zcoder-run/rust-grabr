@@ -1,5 +1,5 @@
 use crate::Result;
-use crate::engine::{validate_target_names, ContentPath};
+use crate::engine::{ContentPath, validate_target_names};
 use percent_encoding::percent_decode_str;
 use reqwest::header::{AsHeaderName, CONTENT_TYPE, HeaderMap};
 use url::Url;
@@ -24,8 +24,14 @@ pub(crate) fn media_is_html(headers: &HeaderMap) -> Option<bool> {
 	if media.eq_ignore_ascii_case("text/html") || media.eq_ignore_ascii_case("application/xhtml+xml") {
 		Some(true)
 	} else if media.is_empty()
-		|| ["application/octet-stream", "binary/octet-stream", "application/unknown", "unknown/unknown"]
-			.iter().any(|generic| media.eq_ignore_ascii_case(generic))
+		|| [
+			"application/octet-stream",
+			"binary/octet-stream",
+			"application/unknown",
+			"unknown/unknown",
+		]
+		.iter()
+		.any(|generic| media.eq_ignore_ascii_case(generic))
 	{
 		None
 	} else {
@@ -48,13 +54,18 @@ pub(crate) fn prefix_is_html(prefix: &[u8]) -> bool {
 	}
 	starts_markup(text, "<head")
 		&& htmlr::select(text, ["head > title"]).is_ok_and(|titles| {
-			titles.iter().any(|title| title.text.as_deref().is_some_and(|text| !text.trim().is_empty()))
+			titles
+				.iter()
+				.any(|title| title.text.as_deref().is_some_and(|text| !text.trim().is_empty()))
 		})
 }
 
 pub(crate) fn filename(disposition: Option<&str>, url: &Url, html: bool) -> Result<ContentPath> {
 	if let Some((plain, extended)) = disposition.and_then(disposition_names)
-		&& let Some(path) = extended.as_deref().and_then(safe_name).or_else(|| plain.as_deref().and_then(safe_name))
+		&& let Some(path) = extended
+			.as_deref()
+			.and_then(safe_name)
+			.or_else(|| plain.as_deref().and_then(safe_name))
 	{
 		return Ok(path);
 	}
@@ -78,7 +89,10 @@ pub(crate) fn filename(disposition: Option<&str>, url: &Url, html: bool) -> Resu
 
 fn starts_markup(text: &str, start: &str) -> bool {
 	text.get(..start.len()).is_some_and(|prefix| prefix.eq_ignore_ascii_case(start))
-		&& text.as_bytes().get(start.len()).is_some_and(|byte| *byte == b'>' || byte.is_ascii_whitespace())
+		&& text
+			.as_bytes()
+			.get(start.len())
+			.is_some_and(|byte| *byte == b'>' || byte.is_ascii_whitespace())
 }
 
 fn safe_name(raw: &str) -> Option<ContentPath> {
@@ -165,7 +179,10 @@ fn parameter_value(raw: &str) -> Option<(String, bool, &str)> {
 }
 
 fn is_token(value: &str) -> bool {
-	!value.is_empty() && value.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&byte))
+	!value.is_empty()
+		&& value
+			.bytes()
+			.all(|byte| byte.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&byte))
 }
 
 // endregion: --- Support

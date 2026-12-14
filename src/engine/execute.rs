@@ -30,9 +30,19 @@ pub(crate) type CacheStaged = Box<dyn FnOnce(&Destination, &StagedBatch) + Send>
 impl<T> Discovery<T> {
 	pub(crate) fn map<U>(self, mut map: impl FnMut(T) -> U) -> Discovery<U> {
 		Discovery {
-			files: self.files.into_iter().map(|(path, file)| {
-				(path, SourceFile { exact_size: file.exact_size, value: map(file.value) })
-			}).collect(),
+			files: self
+				.files
+				.into_iter()
+				.map(|(path, file)| {
+					(
+						path,
+						SourceFile {
+							exact_size: file.exact_size,
+							value: map(file.value),
+						},
+					)
+				})
+				.collect(),
 			retrieval: self.retrieval,
 			unselected_bytes_transferred: self.unselected_bytes_transferred,
 			cache_staged: self.cache_staged,
@@ -61,30 +71,56 @@ where
 		let discovery = discover(&setup, &mut target, source)?;
 		let selected = setup.select(Ok(discovery.files))?;
 		if setup.options.html_to_md == Some(true) {
-			let paths = selected.files().iter()
+			let paths = selected
+				.files()
+				.iter()
 				.map(|(path, _)| setup.output_path(path))
 				.collect::<Result<Vec<_>>>()?;
 			target.destination.validate_targets(paths.iter())?;
 		} else {
-			target.destination.validate_targets(selected.files().iter().map(|(path, _)| path))?;
+			target
+				.destination
+				.validate_targets(selected.files().iter().map(|(path, _)| path))?;
 		}
-		Ok((target, selected, discovery.retrieval, discovery.unselected_bytes_transferred, discovery.cache_staged))
-	}).await?;
+		Ok((
+			target,
+			selected,
+			discovery.retrieval,
+			discovery.unselected_bytes_transferred,
+			discovery.cache_staged,
+		))
+	})
+	.await?;
 
-	let FetchTarget { destination, binding, source, kind } = target;
+	let FetchTarget {
+		destination,
+		binding,
+		source,
+		kind,
+	} = target;
 	let destination = Arc::new(destination);
 	let mut batch = operation.stage(Arc::clone(&destination), selected, open).await?;
 	blocking(move || {
 		operation.check_deadline()?;
 		debug_assert!(batch.bytes_transferred <= batch.logical_size);
-		let bytes_transferred = batch.bytes_transferred.checked_add(unselected_bytes).ok_or(Error::AccountingOverflow)?;
+		let bytes_transferred = batch
+			.bytes_transferred
+			.checked_add(unselected_bytes)
+			.ok_or(Error::AccountingOverflow)?;
 		if let Some(cache_staged) = cache_staged {
 			cache_staged(&destination, &batch);
 		}
 		batch.transform_html(&operation)?;
 		let files = publication::publish(&operation, &destination, &binding, &batch, retrieval)?;
-		Ok(FetchResult::from_report(source, kind, destination.root.clone(), files, bytes_transferred))
-	}).await
+		Ok(FetchResult::from_report(
+			source,
+			kind,
+			destination.root.clone(),
+			files,
+			bytes_transferred,
+		))
+	})
+	.await
 }
 
 // region:    --- Support

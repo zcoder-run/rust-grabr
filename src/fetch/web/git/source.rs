@@ -1,5 +1,5 @@
 use super::command::GitWorkspace;
-use crate::engine::{GitSelection, RetrievalMetadata, SourceBinding, ContentPath};
+use crate::engine::{ContentPath, GitSelection, RetrievalMetadata, SourceBinding};
 use crate::{Error, ResourceKind, Result, WebStrategy};
 use percent_encoding::percent_decode_str;
 use std::collections::BTreeMap;
@@ -41,9 +41,7 @@ pub(crate) fn detect(url: &Url, strategy: WebStrategy) -> Result<Option<GitLocat
 		Some("gitlab.com") => gitlab_shape(&segments),
 		_ => None,
 	};
-	if shape.is_none()
-		&& (provider.is_some() || (strategy == WebStrategy::Auto && !raw_path.ends_with(".git")))
-	{
+	if shape.is_none() && (provider.is_some() || (strategy == WebStrategy::Auto && !raw_path.ends_with(".git"))) {
 		return if strategy == WebStrategy::Git {
 			Err(Error::InvalidConfiguration("unsupported Git repository URL".into()))
 		} else {
@@ -51,7 +49,9 @@ pub(crate) fn detect(url: &Url, strategy: WebStrategy) -> Result<Option<GitLocat
 		};
 	}
 	if !url.username().is_empty() || url.password().is_some() || url.query().is_some() {
-		return Err(Error::InvalidConfiguration("Git repository URLs do not support user information or query parameters".into()));
+		return Err(Error::InvalidConfiguration(
+			"Git repository URLs do not support user information or query parameters".into(),
+		));
 	}
 
 	let mut repository = url.clone();
@@ -63,7 +63,11 @@ pub(crate) fn detect(url: &Url, strategy: WebStrategy) -> Result<Option<GitLocat
 			name.push_str(".git");
 		}
 		repository.set_host(provider).map_err(|_| Error::GitRetrievalFailed)?;
-		repository.path_segments_mut().map_err(|_| Error::GitRetrievalFailed)?.clear().extend(&project);
+		repository
+			.path_segments_mut()
+			.map_err(|_| Error::GitRetrievalFailed)?
+			.clear()
+			.extend(&project);
 		match request {
 			Some((kind, tail)) => GitRequest::Path {
 				kind,
@@ -87,7 +91,9 @@ pub(crate) fn resolve(location: GitLocation, deadline: Option<Instant>) -> Resul
 	let listing = workspace.output(&["ls-remote", "--symref", "--", remote, "HEAD", "refs/heads/*", "refs/tags/*"])?;
 	let advertisement = Advertisement::parse(&listing)?;
 	let candidates = advertisement.candidates(&location.request)?;
-	let oid_len = advertisement.oid_len.or_else(|| candidates.first().map(|candidate| candidate.object.len()))
+	let oid_len = advertisement
+		.oid_len
+		.or_else(|| candidates.first().map(|candidate| candidate.object.len()))
 		.ok_or(Error::GitRevisionUnavailable)?;
 	workspace.initialize(oid_len)?;
 	let mut commits = BTreeMap::new();
@@ -97,7 +103,11 @@ pub(crate) fn resolve(location: GitLocation, deadline: Option<Instant>) -> Resul
 			entry.insert(commit);
 		}
 		let Some(commit) = commits.get(candidate.object).and_then(Option::as_deref) else {
-			return if candidate.advertised { Err(Error::GitRetrievalFailed) } else { Ok(Probe::MissingRevision) };
+			return if candidate.advertised {
+				Err(Error::GitRetrievalFailed)
+			} else {
+				Ok(Probe::MissingRevision)
+			};
 		};
 		if commit != candidate.commit {
 			return if candidate.advertised {
@@ -115,8 +125,12 @@ pub(crate) fn resolve(location: GitLocation, deadline: Option<Instant>) -> Resul
 
 	let kind = match location.request {
 		GitRequest::Default => ResourceKind::GitRepo,
-		GitRequest::Path { kind: PathKind::Tree, .. } => ResourceKind::GitTree,
-		GitRequest::Path { kind: PathKind::File, .. } => ResourceKind::GitFile,
+		GitRequest::Path {
+			kind: PathKind::Tree, ..
+		} => ResourceKind::GitTree,
+		GitRequest::Path {
+			kind: PathKind::File, ..
+		} => ResourceKind::GitFile,
 	};
 	let selection = match (&resolved.root, kind) {
 		(Some(root), ResourceKind::GitFile) => GitSelection::File(root.as_path().as_str()),
@@ -180,10 +194,31 @@ fn github_shape<'a>(segments: &'a [&'a str]) -> Option<ProviderShape<'a>> {
 		return None;
 	};
 	let owner = decode(owner).ok()?.to_ascii_lowercase();
-	if matches!(owner.as_str(), "apps" | "collections" | "contact" | "enterprise" | "events" | "explore"
-		| "features" | "issues" | "login" | "marketplace" | "new" | "notifications" | "orgs" | "pricing"
-		| "pulls" | "search" | "settings" | "site" | "sponsors" | "topics" | "trending" | "users")
-		|| !project_segment(&owner)
+	if matches!(
+		owner.as_str(),
+		"apps"
+			| "collections"
+			| "contact"
+			| "enterprise"
+			| "events"
+			| "explore"
+			| "features"
+			| "issues"
+			| "login"
+			| "marketplace"
+			| "new"
+			| "notifications"
+			| "orgs"
+			| "pricing"
+			| "pulls"
+			| "search"
+			| "settings"
+			| "site"
+			| "sponsors"
+			| "topics"
+			| "trending"
+			| "users"
+	) || !project_segment(&owner)
 		|| !decode(project).is_ok_and(|name| project_segment(&name))
 	{
 		return None;
@@ -210,13 +245,28 @@ fn gitlab_shape<'a>(segments: &'a [&'a str]) -> Option<ProviderShape<'a>> {
 		}
 		None => (segments, None),
 	};
-	if project.len() < 2 || !project.iter().all(|segment| decode(segment).is_ok_and(|name| project_segment(&name))) {
+	if project.len() < 2
+		|| !project
+			.iter()
+			.all(|segment| decode(segment).is_ok_and(|name| project_segment(&name)))
+	{
 		return None;
 	}
 	let first = decode(project[0]).ok()?.to_ascii_lowercase();
-	if matches!(first.as_str(), "admin" | "api" | "dashboard" | "explore" | "groups" | "help"
-		| "oauth" | "projects" | "public" | "search" | "users")
-	{
+	if matches!(
+		first.as_str(),
+		"admin"
+			| "api"
+			| "dashboard"
+			| "explore"
+			| "groups"
+			| "help"
+			| "oauth"
+			| "projects"
+			| "public"
+			| "search"
+			| "users"
+	) {
 		return None;
 	}
 	Some((project, request))
@@ -224,11 +274,15 @@ fn gitlab_shape<'a>(segments: &'a [&'a str]) -> Option<ProviderShape<'a>> {
 
 fn project_segment(name: &str) -> bool {
 	!matches!(name, "" | "." | ".." | "-" | ".git")
-		&& name.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
+		&& name
+			.bytes()
+			.all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
 }
 
 fn decode(value: &str) -> Result<String> {
-	percent_decode_str(value).decode_utf8().map(|value| value.into_owned())
+	percent_decode_str(value)
+		.decode_utf8()
+		.map(|value| value.into_owned())
 		.map_err(|_| Error::InvalidConfiguration("Git URL contains invalid UTF-8".into()))
 }
 
@@ -240,7 +294,10 @@ impl<'a> Advertisement<'a> {
 		for line in listing.lines() {
 			let (value, name) = line.split_once('\t').ok_or(Error::GitRetrievalFailed)?;
 			if let Some(reference) = value.strip_prefix("ref: ") {
-				if name != "HEAD" || !reference.starts_with("refs/heads/") || parsed.default_ref.replace(reference).is_some() {
+				if name != "HEAD"
+					|| !reference.starts_with("refs/heads/")
+					|| parsed.default_ref.replace(reference).is_some()
+				{
 					return Err(Error::GitRetrievalFailed);
 				}
 				continue;
@@ -270,7 +327,13 @@ impl<'a> Advertisement<'a> {
 			if self.default_ref.and_then(|name| self.refs.get(name).copied()) != Some(head) {
 				return Err(Error::GitRevisionUnavailable);
 			}
-			return Ok(vec![Candidate { selector: None, root: None, object: head, commit: head, advertised: true }]);
+			return Ok(vec![Candidate {
+				selector: None,
+				root: None,
+				object: head,
+				commit: head,
+				advertised: true,
+			}]);
 		};
 
 		let mut candidates = Vec::new();
@@ -286,9 +349,7 @@ impl<'a> Advertisement<'a> {
 			let branch = self.refs.get(branch.as_str()).copied();
 			let tag = self.refs.get(tag.as_str()).copied();
 			let peeled = self.refs.get(peeled.as_str()).copied();
-			let direct = end == 1
-				&& is_oid(&segments[0])
-				&& self.oid_len.is_none_or(|len| len == segments[0].len());
+			let direct = end == 1 && is_oid(&segments[0]) && self.oid_len.is_none_or(|len| len == segments[0].len());
 			if branch.is_none() && tag.is_none() && !direct {
 				continue;
 			}
@@ -296,7 +357,10 @@ impl<'a> Advertisement<'a> {
 			let tail = &segments[end..];
 			let root = if tail.is_empty() {
 				None
-			} else if tail.iter().any(|segment| segment.contains('/') || segment.eq_ignore_ascii_case(".git")) {
+			} else if tail
+				.iter()
+				.any(|segment| segment.contains('/') || segment.eq_ignore_ascii_case(".git"))
+			{
 				invalid_path = true;
 				continue;
 			} else {
@@ -309,15 +373,29 @@ impl<'a> Advertisement<'a> {
 				}
 			};
 
-			for (object, commit) in branch.map(|oid| (oid, oid)).into_iter()
+			for (object, commit) in branch
+				.map(|oid| (oid, oid))
+				.into_iter()
 				.chain(tag.map(|oid| (oid, peeled.unwrap_or(oid))))
 			{
-				candidates.push(Candidate { selector: Some(selector.clone()), root: root.clone(), object, commit, advertised: true });
+				candidates.push(Candidate {
+					selector: Some(selector.clone()),
+					root: root.clone(),
+					object,
+					commit,
+					advertised: true,
+				});
 			}
 			if direct {
 				// Borrow the original segment, not the joined selector. An object ID never contains a slash.
 				let oid = segments[0].as_str();
-				candidates.push(Candidate { selector: Some(selector), root, object: oid, commit: oid, advertised: false });
+				candidates.push(Candidate {
+					selector: Some(selector),
+					root,
+					object: oid,
+					commit: oid,
+					advertised: false,
+				});
 			}
 		}
 		if candidates.is_empty() && invalid_path {
@@ -338,12 +416,20 @@ fn resolve_candidates<'a, 'b>(
 	for candidate in candidates {
 		let observed = probe(candidate)?;
 		let expected = match request {
-			GitRequest::Default | GitRequest::Path { kind: PathKind::Tree, .. } => Probe::Tree,
-			GitRequest::Path { kind: PathKind::File, .. } => Probe::File,
+			GitRequest::Default
+			| GitRequest::Path {
+				kind: PathKind::Tree, ..
+			} => Probe::Tree,
+			GitRequest::Path {
+				kind: PathKind::File, ..
+			} => Probe::File,
 		};
 		if observed == expected {
 			if let Some(previous) = resolved {
-				if previous.selector != candidate.selector || previous.root != candidate.root || previous.commit != candidate.commit {
+				if previous.selector != candidate.selector
+					|| previous.root != candidate.root
+					|| previous.commit != candidate.commit
+				{
 					return Err(Error::AmbiguousGitReference);
 				}
 			} else {
@@ -383,8 +469,7 @@ fn path_kind(workspace: &GitWorkspace, commit: &str, root: &ContentPath) -> Resu
 }
 
 pub(crate) fn is_oid(value: &str) -> bool {
-	matches!(value.len(), 40 | 64)
-		&& value.bytes().all(|byte| byte.is_ascii_digit() || matches!(byte, b'a'..=b'f'))
+	matches!(value.len(), 40 | 64) && value.bytes().all(|byte| byte.is_ascii_digit() || matches!(byte, b'a'..=b'f'))
 }
 
 // endregion: --- Support

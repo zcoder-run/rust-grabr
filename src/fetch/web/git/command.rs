@@ -25,7 +25,11 @@ impl GitWorkspace {
 		let temp = tempfile::tempdir()?;
 		let path = SPath::from_std_path(temp.path())
 			.map_err(|_| Error::InvalidConfiguration("Git temporary path is not valid UTF-8".into()))?;
-		Ok(Self { _temp: temp, path, deadline })
+		Ok(Self {
+			_temp: temp,
+			path,
+			deadline,
+		})
 	}
 }
 
@@ -42,11 +46,28 @@ impl GitWorkspace {
 	}
 
 	pub(crate) fn fetch_commit(&self, repository: &str, object: &str) -> Result<Option<String>> {
-		let fetched = self.run(&["fetch", "--no-tags", "--no-write-fetch-head", "--depth=1", "--", repository, object])?;
+		let fetched = self.run(&[
+			"fetch",
+			"--no-tags",
+			"--no-write-fetch-head",
+			"--depth=1",
+			"--",
+			repository,
+			object,
+		])?;
 		if !fetched.success {
-			if fetched.stderr.windows(b"not our ref".len()).any(|bytes| bytes == b"not our ref")
-				|| fetched.stderr.windows(b"couldn't find remote ref".len()).any(|bytes| bytes == b"couldn't find remote ref")
-				|| fetched.stderr.windows(b"unadvertised object".len()).any(|bytes| bytes == b"unadvertised object")
+			if fetched
+				.stderr
+				.windows(b"not our ref".len())
+				.any(|bytes| bytes == b"not our ref")
+				|| fetched
+					.stderr
+					.windows(b"couldn't find remote ref".len())
+					.any(|bytes| bytes == b"couldn't find remote ref")
+				|| fetched
+					.stderr
+					.windows(b"unadvertised object".len())
+					.any(|bytes| bytes == b"unadvertised object")
 			{
 				return Ok(None);
 			}
@@ -74,9 +95,7 @@ impl GitWorkspace {
 	pub(crate) fn blob(&self, oid: &str, size: u64) -> Result<File> {
 		let mut stdout = tempfile()?;
 		let stderr = tempfile()?;
-		if !self.run_to_files(&["cat-file", "blob", oid], &stdout, &stderr)?
-			|| stdout.metadata()?.len() != size
-		{
+		if !self.run_to_files(&["cat-file", "blob", oid], &stdout, &stderr)? || stdout.metadata()?.len() != size {
 			return Err(Error::GitRetrievalFailed);
 		}
 		stdout.rewind()?;
@@ -98,7 +117,11 @@ impl GitWorkspace {
 		let stdout = tempfile()?;
 		let stderr = tempfile()?;
 		let success = self.run_to_files(args, &stdout, &stderr)?;
-		Ok(GitOutput { success, stdout: read_metadata(stdout)?, stderr: read_metadata(stderr)? })
+		Ok(GitOutput {
+			success,
+			stdout: read_metadata(stdout)?,
+			stderr: read_metadata(stderr)?,
+		})
 	}
 
 	fn run_to_files(&self, args: &[&str], stdout: &File, stderr: &File) -> Result<bool> {
@@ -106,7 +129,9 @@ impl GitWorkspace {
 		if self.deadline.is_some_and(|deadline| deadline <= now) {
 			return Err(Error::Timeout);
 		}
-		let stop = self.deadline.map_or(now + COMMAND_TIMEOUT, |deadline| deadline.min(now + COMMAND_TIMEOUT));
+		let stop = self
+			.deadline
+			.map_or(now + COMMAND_TIMEOUT, |deadline| deadline.min(now + COMMAND_TIMEOUT));
 
 		let mut command = Command::new("git");
 		command.env_clear();
@@ -127,13 +152,20 @@ impl GitWorkspace {
 			.env("GIT_ALLOW_PROTOCOL", "http:https")
 			.args([
 				"--no-pager",
-				"-c", "http.followRedirects=false",
-				"-c", "http.lowSpeedLimit=1",
-				"-c", "http.lowSpeedTime=15",
-				"-c", "fetch.recurseSubmodules=false",
-				"-c", "fetch.fsckObjects=true",
-				"-c", "maintenance.auto=false",
-				"-c", "gc.auto=0",
+				"-c",
+				"http.followRedirects=false",
+				"-c",
+				"http.lowSpeedLimit=1",
+				"-c",
+				"http.lowSpeedTime=15",
+				"-c",
+				"fetch.recurseSubmodules=false",
+				"-c",
+				"fetch.fsckObjects=true",
+				"-c",
+				"maintenance.auto=false",
+				"-c",
+				"gc.auto=0",
 			])
 			.args(args)
 			.stdin(Stdio::null())

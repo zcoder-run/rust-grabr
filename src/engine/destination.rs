@@ -36,11 +36,7 @@ pub(crate) enum TargetKind {
 
 /// Resolution and coordination
 impl Destination {
-	pub(crate) fn acquire(
-		requested: &SPath,
-		options: &FetchOptions,
-		local: Option<LocalSource<'_>>,
-	) -> Result<Self> {
+	pub(crate) fn acquire(requested: &SPath, options: &FetchOptions, local: Option<LocalSource<'_>>) -> Result<Self> {
 		let root = resolve_directory(&absolute(requested)?, false)?;
 		let parent = root.parent().filter(|parent| parent.as_str() != root.as_str()).ok_or_else(|| {
 			Error::InvalidConfiguration("destination must have a parent outside the published tree".into())
@@ -89,7 +85,11 @@ impl Destination {
 		let state_dir = states.join(&identity);
 		let cache = state_root.join(".cache");
 		let cache_dir = cache.join(&identity);
-		let legacy_root = if custom_state { state_root.clone() } else { parent.join(STORAGE_DIR) };
+		let legacy_root = if custom_state {
+			state_root.clone()
+		} else {
+			parent.join(STORAGE_DIR)
+		};
 		let marker = records.join(name);
 		let new_registration = create_directory(&marker)?;
 		let setup = (|| {
@@ -118,7 +118,13 @@ impl Destination {
 			return Err(error);
 		}
 
-		Ok(Self { root, state_dir, identity, cache_dir, _lock: lock })
+		Ok(Self {
+			root,
+			state_dir,
+			identity,
+			cache_dir,
+			_lock: lock,
+		})
 	}
 }
 
@@ -169,7 +175,10 @@ impl Destination {
 		if self.inspect(path)? == TargetKind::Incompatible {
 			return Err(Error::UnsafePath(self.root.join(path.as_path().as_str())));
 		}
-		let parent = self.root.join(path.as_path().as_str()).parent()
+		let parent = self
+			.root
+			.join(path.as_path().as_str())
+			.parent()
 			.ok_or_else(|| Error::UnsafePath(self.root.clone()))?;
 		create_directory_tree(&parent)?;
 		Ok(parent)
@@ -209,7 +218,10 @@ fn checked_directory(path: &SPath) -> Result<SPath> {
 fn init_private_storage(path: &SPath) -> Result<()> {
 	ensure_directory(path)?;
 	if !has_state_marker(path)?
-		&& fs::read_dir(path.as_std_path()).map_err(|error| filesystem_error(path, error))?.next().is_some()
+		&& fs::read_dir(path.as_std_path())
+			.map_err(|error| filesystem_error(path, error))?
+			.next()
+			.is_some()
 	{
 		return Err(Error::UnsafePath(path.clone()));
 	}
@@ -308,7 +320,11 @@ fn inspect_target(root: &SPath, relative: &ContentPath) -> Result<TargetKind> {
 			return Err(Error::UnsafePath(path));
 		}
 		if names.peek().is_none() {
-			return Ok(if meta.is_file() { TargetKind::RegularFile } else { TargetKind::Incompatible });
+			return Ok(if meta.is_file() {
+				TargetKind::RegularFile
+			} else {
+				TargetKind::Incompatible
+			});
 		}
 		if !meta.is_dir() {
 			return Ok(TargetKind::Incompatible);
@@ -323,16 +339,23 @@ fn check_local_overlap(root: &SPath, state: &SPath, coordination: &SPath, local:
 		LocalSource::File { path, name } => (path, Some(name)),
 	};
 	let requested = absolute(requested)?;
-	let meta = metadata(&requested)?.ok_or_else(|| {
-		filesystem_error(&requested, io::Error::from(io::ErrorKind::NotFound))
-	})?;
-	if is_redirect(&meta) || (if file_name.is_some() { !meta.is_file() } else { !meta.is_dir() }) {
+	let meta =
+		metadata(&requested)?.ok_or_else(|| filesystem_error(&requested, io::Error::from(io::ErrorKind::NotFound)))?;
+	if is_redirect(&meta)
+		|| (if file_name.is_some() {
+			!meta.is_file()
+		} else {
+			!meta.is_dir()
+		}) {
 		return Err(Error::UnsafePath(requested));
 	}
 	let source = canonicalize(&requested)?;
 	for location in [state, coordination] {
 		if overlaps(&source, location) {
-			return Err(Error::SourceDestinationOverlap { source, destination: location.clone() });
+			return Err(Error::SourceDestinationOverlap {
+				source,
+				destination: location.clone(),
+			});
 		}
 	}
 	let destination = if let Some(name) = file_name {
@@ -378,7 +401,10 @@ fn check_managed_overlap(root: &SPath, include_self: bool) -> Result<()> {
 			continue;
 		};
 		if let Some(managed) = registered_destination(parent, Some(name))? {
-			return Err(Error::OverlappingDestinations { destination: root.clone(), managed });
+			return Err(Error::OverlappingDestinations {
+				destination: root.clone(),
+				managed,
+			});
 		}
 	}
 
@@ -391,7 +417,10 @@ fn check_managed_overlap(root: &SPath, include_self: bool) -> Result<()> {
 			return Err(Error::UnsafePath(path));
 		}
 		if let Some(managed) = registered_destination(&path, None)? {
-			return Err(Error::OverlappingDestinations { destination: root.clone(), managed });
+			return Err(Error::OverlappingDestinations {
+				destination: root.clone(),
+				managed,
+			});
 		}
 		for entry in fs::read_dir(path.as_std_path()).map_err(|error| filesystem_error(&path, error))? {
 			let entry = entry.map_err(|error| filesystem_error(&path, error))?;
@@ -405,7 +434,9 @@ fn check_managed_overlap(root: &SPath, include_self: bool) -> Result<()> {
 					return Err(Error::UnsafePath(child));
 				};
 				if !is_redirect(&meta) && meta.is_dir() {
-					if !include_self && path.as_str() == root.as_str() && child.name() == STORAGE_DIR
+					if !include_self
+						&& path.as_str() == root.as_str()
+						&& child.name() == STORAGE_DIR
 						&& has_state_marker(&child)?
 					{
 						continue;
@@ -469,7 +500,11 @@ fn overlaps(left: &SPath, right: &SPath) -> bool {
 
 fn path_prefix(prefix: &SPath, path: &SPath) -> bool {
 	path.as_std_path().starts_with(prefix.as_std_path())
-		|| path.as_str().split('/').map(name_key).zip(prefix.as_str().split('/').map(name_key))
+		|| path
+			.as_str()
+			.split('/')
+			.map(name_key)
+			.zip(prefix.as_str().split('/').map(name_key))
 			.all(|(right, left)| right == left)
 			&& path.as_str().split('/').count() >= prefix.as_str().split('/').count()
 }
@@ -573,7 +608,10 @@ pub(crate) fn is_redirect(meta: &Metadata) -> bool {
 }
 
 fn filesystem_error(path: &SPath, source: io::Error) -> Error {
-	Error::Filesystem { path: path.clone(), source }
+	Error::Filesystem {
+		path: path.clone(),
+		source,
+	}
 }
 
 // endregion: --- Support

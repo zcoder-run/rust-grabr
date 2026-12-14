@@ -8,11 +8,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 	ensure_dir(OUT_DIR)?;
 
 	let result = fetch_web(
-		FetchWebParams::new(
-			"https://github.com/rust-lang/book/tree/main/src",
-			OUT_DIR,
-		)
-		.with_strategy(WebStrategy::Git),
+		FetchWebParams::new("https://github.com/rust-lang/book/tree/main/src", OUT_DIR).with_strategy(WebStrategy::Git),
 	)
 	.await?;
 

@@ -11,22 +11,45 @@ fn test_git_source_detect_provider_shapes() -> Result<()> {
 	// -- Setup & Fixtures
 	let cases = [
 		("https://github.com/org/repo", "https://github.com/org/repo.git", None),
-		("https://github.com/org/repo/tree/main/docs", "https://github.com/org/repo.git", Some(PathKind::Tree)),
-		("https://github.com/org/repo/blob/main/docs/a", "https://github.com/org/repo.git", Some(PathKind::File)),
+		(
+			"https://github.com/org/repo/tree/main/docs",
+			"https://github.com/org/repo.git",
+			Some(PathKind::Tree),
+		),
+		(
+			"https://github.com/org/repo/blob/main/docs/a",
+			"https://github.com/org/repo.git",
+			Some(PathKind::File),
+		),
 		("https://gitlab.com/a/b/repo", "https://gitlab.com/a/b/repo.git", None),
-		("https://gitlab.com/a/b/repo/-/tree/main/docs", "https://gitlab.com/a/b/repo.git", Some(PathKind::Tree)),
-		("https://gitlab.com/a/b/repo/-/blob/main/docs/a", "https://gitlab.com/a/b/repo.git", Some(PathKind::File)),
-		("http://example.test/team/repo.git", "http://example.test/team/repo.git", None),
+		(
+			"https://gitlab.com/a/b/repo/-/tree/main/docs",
+			"https://gitlab.com/a/b/repo.git",
+			Some(PathKind::Tree),
+		),
+		(
+			"https://gitlab.com/a/b/repo/-/blob/main/docs/a",
+			"https://gitlab.com/a/b/repo.git",
+			Some(PathKind::File),
+		),
+		(
+			"http://example.test/team/repo.git",
+			"http://example.test/team/repo.git",
+			None,
+		),
 	];
 
 	// -- Exec & Check
 	for (url, repository, kind) in cases {
 		let source = detect(&Url::parse(url)?, WebStrategy::Auto)?.ok_or("Should be a Git source")?;
 		assert_eq!(source.repository.as_str(), repository);
-		assert_eq!(match source.request {
-			GitRequest::Default => None,
-			GitRequest::Path { kind, .. } => Some(kind),
-		}, kind);
+		assert_eq!(
+			match source.request {
+				GitRequest::Default => None,
+				GitRequest::Path { kind, .. } => Some(kind),
+			},
+			kind
+		);
 	}
 	Ok(())
 }
@@ -76,7 +99,10 @@ fn test_git_source_resolve_default_tag_and_commit() -> Result<()> {
 	assert_eq!(tag[0].object, TAG);
 	assert_eq!(tag[0].commit, SECOND);
 	assert_eq!(direct[0].commit, SECOND);
-	assert_eq!(direct[0].root.as_ref().ok_or("Should have a file path")?.as_path().as_str(), "docs/a");
+	assert_eq!(
+		direct[0].root.as_ref().ok_or("Should have a file path")?.as_path().as_str(),
+		"docs/a"
+	);
 	Ok(())
 }
 
@@ -90,7 +116,11 @@ fn test_git_source_resolve_slash_ref_ambiguity_and_errors() -> Result<()> {
 
 	// -- Exec
 	let unique = resolve_candidates(&request, &candidates, |candidate| {
-		Ok(if candidate.commit == SECOND { Probe::Tree } else { Probe::MissingPath })
+		Ok(if candidate.commit == SECOND {
+			Probe::Tree
+		} else {
+			Probe::MissingPath
+		})
 	})?;
 	let ambiguous = resolve_candidates(&request, &candidates, |_| Ok(Probe::Tree));
 	let missing = resolve_candidates(&request, &candidates, |_| Ok(Probe::MissingPath));
@@ -120,7 +150,10 @@ fn test_git_source_resolve_binding_is_independent_of_revision() -> Result<()> {
 	assert_ne!(first, second);
 	assert_eq!(binding, SourceBinding::git(repository, GitSelection::Tree("docs"))?);
 	assert_ne!(binding, SourceBinding::git(repository, GitSelection::Tree("src"))?);
-	assert_ne!(binding, SourceBinding::git("https://github.com/org/other.git", GitSelection::Tree("docs"))?);
+	assert_ne!(
+		binding,
+		SourceBinding::git("https://github.com/org/other.git", GitSelection::Tree("docs"))?
+	);
 	Ok(())
 }
 
@@ -135,7 +168,14 @@ fn test_git_source_path_kind_local_repository() -> Result<()> {
 	let empty_tree = workspace.output(&["hash-object", "-t", "tree", "-w", "--stdin"])?;
 	let empty_tree = std::str::from_utf8(&empty_tree)?.trim();
 	let commit = workspace.output(&[
-		"-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit-tree", empty_tree, "-m", "fixture",
+		"-c",
+		"user.name=Fixture",
+		"-c",
+		"user.email=fixture@example.test",
+		"commit-tree",
+		empty_tree,
+		"-m",
+		"fixture",
 	])?;
 	let commit = std::str::from_utf8(&commit)?.trim();
 	let path = ContentPath::from_slash_path("docs")?;
@@ -151,7 +191,9 @@ fn test_git_source_path_kind_local_repository() -> Result<()> {
 // region:    --- Test Support
 
 fn request(raw: &str) -> Result<GitRequest> {
-	Ok(detect(&Url::parse(raw)?, WebStrategy::Auto)?.ok_or("Should be a Git request")?.request)
+	Ok(detect(&Url::parse(raw)?, WebStrategy::Auto)?
+		.ok_or("Should be a Git request")?
+		.request)
 }
 
 // endregion: --- Test Support
