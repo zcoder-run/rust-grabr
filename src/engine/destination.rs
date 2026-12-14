@@ -2,22 +2,20 @@ use super::selection::ContentPath;
 use crate::{Error, FetchOptions, Result};
 use simple_fs::{SPath, current_dir};
 use std::collections::BTreeMap;
-use std::fs::{self, File, Metadata, OpenOptions, TryLockError};
+use std::fs::{self, File, Metadata, OpenOptions};
 use std::io;
 use unicode_normalization::UnicodeNormalization;
 
-const COORDINATION_DIR: &str = ".grabr-coordination";
 const STATE_MARKER: &str = ".grabr-state-root";
 const STORAGE_DIR: &str = ".grabr";
 pub(crate) const PUBLICATION_PREFIX: &str = ".grabr-publish-";
 
-/// Resolved locations and the lock that must stay alive through publication.
+/// Resolved destination, state, and cache locations.
 pub(crate) struct Destination {
 	pub(crate) root: SPath,
 	pub(crate) state_dir: SPath,
 	pub(crate) identity: String,
 	cache_dir: SPath,
-	_lock: DestinationLock,
 }
 
 /// The local source is resolved separately from source-relative output names.
@@ -34,7 +32,7 @@ pub(crate) enum TargetKind {
 	Incompatible,
 }
 
-/// Resolution and coordination
+/// Resolution and storage setup
 impl Destination {
 	pub(crate) fn acquire(requested: &SPath, options: &FetchOptions, local: Option<LocalSource<'_>>) -> Result<Self> {
 		let root = resolve_directory(&absolute(requested)?, false)?;
@@ -54,27 +52,10 @@ impl Destination {
 			return Err(Error::UnsafePath(state_root));
 		}
 
-		let coordination = parent.join(COORDINATION_DIR);
 		if let Some(local) = local {
-			check_local_overlap(&root, &state_root, &coordination, local)?;
+			check_local_overlap(&root, &state_root, local)?;
 		}
-
-		check_destination_registration(&root)?;
-		if custom_state {
-			check_managed_overlap(&state_root, true)?;
-		}
-		ensure_directory(&coordination)?;
-		let locks = coordination.join("locks");
-		let records = coordination.join("destinations");
-		ensure_directory(&locks)?;
-		ensure_directory(&records)?;
-		let lock_path = locks.join(blake3::hash(name_key(name).as_bytes()).to_hex().to_string());
-		let file = open_lock(&lock_path)?;
-		let lock = match file.try_lock() {
-			Ok(()) => DestinationLock(file),
-			Err(TryLockError::WouldBlock) => return Err(Error::DestinationBusy(root)),
-			Err(TryLockError::Error(source)) => return Err(filesystem_error(&lock_path, source)),
-		};
+		check_state_ancestors(&root)?;
 
 		let identity = if custom_state {
 			format!("absolute-{}", blake3::hash(root.as_str().as_bytes()).to_hex())
@@ -90,40 +71,23 @@ impl Destination {
 		} else {
 			parent.join(STORAGE_DIR)
 		};
-		let marker = records.join(name);
-		let new_registration = create_directory(&marker)?;
-		let setup = (|| {
-			// Register before checking again so concurrent nested operations cannot both pass.
-			check_destination_registration(&root)?;
-			if custom_state {
-				check_managed_overlap(&state_root, true)?;
-				create_directory_tree(&state_root)?;
-				open_lock(&state_root.join(STATE_MARKER))?;
-				check_managed_overlap(&state_root, true)?;
-			} else {
-				create_directory_tree(&root)?;
-				init_private_storage(&state_root)?;
-			}
-			check_destination_registration(&root)?;
-			ensure_directory(&states)?;
-			ensure_directory(&cache)?;
-			ensure_directory(&cache_dir)?;
-			open_state_directory(&legacy_root, &states, &state_dir, &identity)?;
-			Ok(())
-		})();
-		if let Err(error) = setup {
-			if new_registration {
-				let _ = fs::remove_dir(marker.as_std_path());
-			}
-			return Err(error);
+		if custom_state {
+			create_directory_tree(&state_root)?;
+			open_state_marker(&state_root.join(STATE_MARKER))?;
+		} else {
+			create_directory_tree(&root)?;
+			init_private_storage(&state_root)?;
 		}
+		ensure_directory(&states)?;
+		ensure_directory(&cache)?;
+		ensure_directory(&cache_dir)?;
+		open_state_directory(&legacy_root, &states, &state_dir, &identity)?;
 
 		Ok(Self {
 			root,
 			state_dir,
 			identity,
 			cache_dir,
-			_lock: lock,
 		})
 	}
 }
@@ -197,15 +161,6 @@ pub(crate) fn validate_target_names<'a>(paths: impl IntoIterator<Item = &'a Cont
 
 // region:    --- Support
 
-struct DestinationLock(File);
-
-/// Releases the lease even if a forked child still holds the descriptor before exec.
-impl Drop for DestinationLock {
-	fn drop(&mut self) {
-		let _ = self.0.unlock();
-	}
-}
-
 fn checked_directory(path: &SPath) -> Result<SPath> {
 	let resolved = resolve_directory(path, false)?;
 	if resolved.as_str() != path.as_str() {
@@ -225,7 +180,7 @@ fn init_private_storage(path: &SPath) -> Result<()> {
 	{
 		return Err(Error::UnsafePath(path.clone()));
 	}
-	open_lock(&path.join(STATE_MARKER))?;
+	open_state_marker(&path.join(STATE_MARKER))?;
 	let parent = path.parent().ok_or_else(|| Error::UnsafePath(path.clone()))?;
 	for dir in [path, &parent] {
 		sync_directory(dir).map_err(|error| filesystem_error(dir, error))?;
@@ -333,7 +288,7 @@ fn inspect_target(root: &SPath, relative: &ContentPath) -> Result<TargetKind> {
 	Ok(TargetKind::Missing)
 }
 
-fn check_local_overlap(root: &SPath, state: &SPath, coordination: &SPath, local: LocalSource<'_>) -> Result<()> {
+fn check_local_overlap(root: &SPath, state: &SPath, local: LocalSource<'_>) -> Result<()> {
 	let (requested, file_name) = match local {
 		LocalSource::Directory(path) => (path, None),
 		LocalSource::File { path, name } => (path, Some(name)),
@@ -350,13 +305,11 @@ fn check_local_overlap(root: &SPath, state: &SPath, coordination: &SPath, local:
 		return Err(Error::UnsafePath(requested));
 	}
 	let source = canonicalize(&requested)?;
-	for location in [state, coordination] {
-		if overlaps(&source, location) {
-			return Err(Error::SourceDestinationOverlap {
-				source,
-				destination: location.clone(),
-			});
-		}
+	if overlaps(&source, state) {
+		return Err(Error::SourceDestinationOverlap {
+			source,
+			destination: state.clone(),
+		});
 	}
 	let destination = if let Some(name) = file_name {
 		check_content_location(name.as_path())?;
@@ -377,8 +330,7 @@ fn check_local_overlap(root: &SPath, state: &SPath, coordination: &SPath, local:
 	Ok(())
 }
 
-fn check_destination_registration(root: &SPath) -> Result<()> {
-	check_managed_overlap(root, false)?;
+fn check_state_ancestors(root: &SPath) -> Result<()> {
 	let mut ancestor = Some(root.clone());
 	while let Some(path) = ancestor {
 		let marker = path.join(STATE_MARKER);
@@ -388,90 +340,6 @@ fn check_destination_registration(root: &SPath) -> Result<()> {
 		ancestor = path.parent();
 	}
 	Ok(())
-}
-
-fn check_managed_overlap(root: &SPath, include_self: bool) -> Result<()> {
-	let mut candidate = Some(root.clone());
-	while let Some(path) = candidate {
-		candidate = path.parent();
-		if (!include_self && path.as_str() == root.as_str()) || candidate.is_none() {
-			continue;
-		}
-		let (Some(parent), Some(name)) = (&candidate, path.file_name()) else {
-			continue;
-		};
-		if let Some(managed) = registered_destination(parent, Some(name))? {
-			return Err(Error::OverlappingDestinations {
-				destination: root.clone(),
-				managed,
-			});
-		}
-	}
-
-	let mut pending = vec![root.clone()];
-	while let Some(path) = pending.pop() {
-		let Some(meta) = metadata(&path)? else {
-			continue;
-		};
-		if is_redirect(&meta) || !meta.is_dir() {
-			return Err(Error::UnsafePath(path));
-		}
-		if let Some(managed) = registered_destination(&path, None)? {
-			return Err(Error::OverlappingDestinations {
-				destination: root.clone(),
-				managed,
-			});
-		}
-		for entry in fs::read_dir(path.as_std_path()).map_err(|error| filesystem_error(&path, error))? {
-			let entry = entry.map_err(|error| filesystem_error(&path, error))?;
-			let kind = entry.file_type().map_err(|error| filesystem_error(&path, error))?;
-			if kind.is_dir() {
-				let child = native_entry(entry, &path)?;
-				if name_key(child.name()) == name_key(COORDINATION_DIR) {
-					continue;
-				}
-				let Some(meta) = metadata(&child)? else {
-					return Err(Error::UnsafePath(child));
-				};
-				if !is_redirect(&meta) && meta.is_dir() {
-					if !include_self
-						&& path.as_str() == root.as_str()
-						&& child.name() == STORAGE_DIR
-						&& has_state_marker(&child)?
-					{
-						continue;
-					}
-					pending.push(child);
-				}
-			} else if !include_self && entry.file_name().to_str().is_some_and(|name| name_key(name) == STATE_MARKER) {
-				return Err(Error::UnsafePath(path));
-			}
-		}
-	}
-	Ok(())
-}
-
-fn registered_destination(parent: &SPath, name: Option<&str>) -> Result<Option<SPath>> {
-	let coordination = parent.join(COORDINATION_DIR);
-	let records = coordination.join("destinations");
-	for path in [&coordination, &records] {
-		match metadata(path)? {
-			None => return Ok(None),
-			Some(meta) if !is_redirect(&meta) && meta.is_dir() => {}
-			Some(_) => return Err(Error::UnsafePath(path.clone())),
-		}
-	}
-	let key = name.map(name_key);
-	for entry in fs::read_dir(records.as_std_path()).map_err(|error| filesystem_error(&records, error))? {
-		let entry = entry.map_err(|error| filesystem_error(&records, error))?;
-		let marker = native_entry(entry, &records)?;
-		require_directory(&marker)?;
-		let marker_name = marker.file_name().ok_or_else(|| Error::UnsafePath(marker.clone()))?;
-		if key.as_ref().is_none_or(|key| *key == name_key(marker_name)) {
-			return Ok(Some(parent.join(marker_name)));
-		}
-	}
-	Ok(None)
 }
 
 fn check_content_location(path: &SPath) -> Result<()> {
@@ -485,7 +353,7 @@ fn check_content_location(path: &SPath) -> Result<()> {
 fn check_reserved(path: &SPath) -> Result<()> {
 	if path.as_str().split('/').any(|name| {
 		let key = name_key(name);
-		matches!(key.as_str(), COORDINATION_DIR | STATE_MARKER)
+		key == STATE_MARKER
 			|| key.starts_with(PUBLICATION_PREFIX)
 			|| (cfg!(windows) && name.contains('~'))
 	}) {
@@ -561,7 +429,7 @@ fn require_directory(path: &SPath) -> Result<()> {
 	}
 }
 
-fn open_lock(path: &SPath) -> Result<File> {
+fn open_state_marker(path: &SPath) -> Result<File> {
 	let mut options = OpenOptions::new();
 	options.read(true).write(true);
 	match options.clone().create_new(true).open(path.as_std_path()) {
@@ -580,10 +448,6 @@ fn open_lock(path: &SPath) -> Result<File> {
 fn canonicalize(path: &SPath) -> Result<SPath> {
 	let native = fs::canonicalize(path.as_std_path()).map_err(|error| filesystem_error(path, error))?;
 	SPath::from_std_path_buf(native).map_err(|_| Error::UnsafePath(path.clone()))
-}
-
-fn native_entry(entry: fs::DirEntry, parent: &SPath) -> Result<SPath> {
-	SPath::from_std_path_buf(entry.path()).map_err(|_| Error::UnsafePath(parent.clone()))
 }
 
 fn metadata(path: &SPath) -> Result<Option<Metadata>> {

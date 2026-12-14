@@ -68,7 +68,7 @@ fn test_manifest_load_rejects_invalid_state() -> Result<()> {
 		("/source/kind", json!("unknown")),
 		("/source/digest", json!("bad digest")),
 		("/files/0/path", json!("../outside")),
-		("/files/0/path", json!(".GRABR-COORDINATION/item")),
+		("/files/0/path", json!(".GRABR/item")),
 		("/files/0/hash", json!("A".repeat(64))),
 		("/files/0/size", json!(-1)),
 		("/files/1/path", json!("docs/report")),

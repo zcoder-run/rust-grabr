@@ -1,11 +1,7 @@
 use super::*;
-use std::process::{Command, Stdio};
-use std::thread;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 type Result<T> = core::result::Result<T, Box<dyn std::error::Error>>;
-
-const LOCK_FIXTURE_ENV: &str = "GRABR_TEST_LOCK_DESTINATION";
 
 #[test]
 fn test_destination_acquire_resolves_and_preserves_sibling_identity() -> Result<()> {
@@ -38,29 +34,39 @@ fn test_destination_acquire_resolves_and_preserves_sibling_identity() -> Result<
 		next.root.join(".grabr/.cache").join(&identity).join("staging")
 	);
 	assert!(next.state_dir.is_dir());
+	assert!(
+		!next
+			.root
+			.parent()
+			.ok_or("Should have a parent")?
+			.join(".grabr-coordination")
+			.exists()
+	);
 	Ok(())
 }
 
 #[test]
-fn test_destination_acquire_coordinates_across_state_roots() -> Result<()> {
+fn test_destination_acquire_ignores_legacy_coordination_with_custom_state() -> Result<()> {
 	// -- Setup & Fixtures
-	let fixture = fixture_dir("test_destination_acquire_coordinates_across_state_roots")?;
+	let fixture = fixture_dir("test_destination_acquire_ignores_legacy_coordination_with_custom_state")?;
 	let root = fixture.join("content");
+	let legacy_coordination = fixture.join(".grabr-coordination/destinations/content");
+	simple_fs::ensure_dir(&legacy_coordination)?;
 	let first_options = FetchOptions::default().with_state_dir(fixture.join("state-a"));
 	let other_options = FetchOptions::default().with_state_dir(fixture.join("state-b"));
 
 	// -- Exec
 	let first = Destination::acquire(&root, &first_options, None)?;
-	let busy = Destination::acquire(&root, &other_options, None);
-	let independent = Destination::acquire(&fixture.join("other"), &other_options, None)?;
 	let identity = first.identity.clone();
+	let first_state = first.state_dir.clone();
 	drop(first);
 	let reopened = Destination::acquire(&root, &other_options, None)?;
 
 	// -- Check
-	assert!(matches!(busy, Err(Error::DestinationBusy(_))));
 	assert_eq!(reopened.identity, identity);
-	assert_ne!(independent.identity, identity);
+	assert_ne!(reopened.state_dir, first_state);
+	assert!(legacy_coordination.is_dir());
+	assert!(!fixture.join(".grabr-coordination/locks").exists());
 	assert!(
 		reopened
 			.state_dir
@@ -70,35 +76,20 @@ fn test_destination_acquire_coordinates_across_state_roots() -> Result<()> {
 }
 
 #[test]
-fn test_destination_acquire_rejects_nested_destinations_and_overlapping_state() -> Result<()> {
+fn test_destination_acquire_rejects_overlap_with_its_state_root() -> Result<()> {
 	// -- Setup & Fixtures
-	let fixture = fixture_dir("test_destination_acquire_rejects_nested_destinations_and_overlapping_state")?;
-	let outer = fixture.join("outer");
-	simple_fs::ensure_dir(&outer)?;
-	let inner = outer.join("inner");
+	let fixture = fixture_dir("test_destination_acquire_rejects_overlap_with_its_state_root")?;
+	let root = fixture.join("content");
 	let options = FetchOptions::default();
-	drop(Destination::acquire(&inner, &options, None)?);
 
 	// -- Exec & Check
-	assert!(matches!(
-		Destination::acquire(&outer, &options, None),
-		Err(Error::OverlappingDestinations { .. })
-	));
-	assert!(matches!(
-		Destination::acquire(&inner.join("child"), &options, None),
-		Err(Error::OverlappingDestinations { .. })
-	));
-	let disjoint = fixture.join("disjoint");
-	let bad_state = FetchOptions::default().with_state_dir(disjoint.join("state"));
-	assert!(matches!(
-		Destination::acquire(&disjoint, &bad_state, None),
-		Err(Error::UnsafePath(_))
-	));
-	let bad_state = FetchOptions::default().with_state_dir(inner.join("state"));
-	assert!(matches!(
-		Destination::acquire(&disjoint, &bad_state, None),
-		Err(Error::OverlappingDestinations { .. })
-	));
+	for state in [root.clone(), root.join("state"), fixture] {
+		let bad_state = options.clone().with_state_dir(state);
+		assert!(matches!(
+			Destination::acquire(&root, &bad_state, None),
+			Err(Error::UnsafePath(_))
+		));
+	}
 	Ok(())
 }
 
@@ -187,12 +178,13 @@ fn test_destination_inspect_rejects_symlinks_but_resolves_parent_aliases() -> Re
 	)?;
 	let options = FetchOptions::default();
 	let destination = Destination::acquire(&root, &options, None)?;
+	let identity = destination.identity.clone();
+	drop(destination);
 
 	// -- Exec & Check
-	assert!(matches!(
-		Destination::acquire(&alias.join("content"), &options, None),
-		Err(Error::DestinationBusy(_))
-	));
+	let destination = Destination::acquire(&alias.join("content"), &options, None)?;
+	assert_eq!(destination.root, root.canonicalize()?);
+	assert_eq!(destination.identity, identity);
 	assert!(matches!(
 		Destination::acquire(&alias, &options, None),
 		Err(Error::UnsafePath(_))
@@ -202,86 +194,49 @@ fn test_destination_inspect_rejects_symlinks_but_resolves_parent_aliases() -> Re
 	Ok(())
 }
 
-#[cfg(unix)]
 #[test]
-fn test_destination_acquire_releases_lock_with_duplicate_descriptor() -> Result<()> {
+fn test_destination_acquire_migrates_legacy_sibling_state() -> Result<()> {
 	// -- Setup & Fixtures
-	let fixture = fixture_dir("test_destination_acquire_releases_lock_with_duplicate_descriptor")?;
+	let fixture = fixture_dir("test_destination_acquire_migrates_legacy_sibling_state")?;
 	let root = fixture.join("content");
 	let options = FetchOptions::default();
-	let first = Destination::acquire(&root, &options, None)?;
-	let inherited = first._lock.0.try_clone()?;
-	assert!(matches!(
-		Destination::acquire(&root, &options, None),
-		Err(Error::DestinationBusy(_))
-	));
+	let legacy_root = fixture.join(STORAGE_DIR);
+	let identity = format!("sibling-{}", blake3::hash(b"content").to_hex());
+	let legacy_state = legacy_root.join(&identity);
+	simple_fs::ensure_dir(&legacy_state)?;
+	fs::write(legacy_root.join(STATE_MARKER).as_std_path(), b"")?;
+	fs::write(legacy_state.join("fixture").as_std_path(), b"saved state")?;
 
 	// -- Exec
-	drop(first);
-	let reopened = Destination::acquire(&root, &options, None)?;
+	let destination = Destination::acquire(&root, &options, None)?;
 
 	// -- Check
-	assert!(reopened.state_dir.is_dir());
-	drop(inherited);
+	assert_eq!(destination.state_dir, root.join(".grabr/states").join(&identity));
+	assert_eq!(
+		fs::read(destination.state_dir.join("fixture").as_std_path())?.as_slice(),
+		b"saved state"
+	);
+	assert!(!legacy_state.exists());
 	Ok(())
 }
 
 #[test]
-fn test_destination_acquire_releases_lock_after_process_exit() -> Result<()> {
+fn test_destination_acquire_rejects_nonempty_unmarked_storage() -> Result<()> {
 	// -- Setup & Fixtures
-	let fixture = fixture_dir("test_destination_acquire_releases_lock_after_process_exit")?;
+	let fixture = fixture_dir("test_destination_acquire_rejects_nonempty_unmarked_storage")?;
 	let root = fixture.join("content");
-	let options = FetchOptions::default().with_state_dir(fixture.join("parent-state"));
-	let mut child = Command::new(std::env::current_exe()?)
-		.args(["test_destination_acquire_lock_child"])
-		.env(LOCK_FIXTURE_ENV, root.as_str())
-		.stdin(Stdio::piped())
-		.spawn()?;
+	let storage = root.join(STORAGE_DIR);
+	simple_fs::ensure_dir(&storage)?;
+	let existing = storage.join("existing");
+	fs::write(existing.as_std_path(), b"unrelated data")?;
 
 	// -- Exec
-	let while_running = (|| -> Result<bool> {
-		let deadline = Instant::now() + Duration::from_secs(10);
-		while !fixture.join("ready").is_file() {
-			if child.try_wait()?.is_some() || Instant::now() >= deadline {
-				return Err("Child did not acquire the destination lock".into());
-			}
-			thread::sleep(Duration::from_millis(10));
-		}
-		Ok(matches!(
-			Destination::acquire(&root, &options, None),
-			Err(Error::DestinationBusy(_))
-		))
-	})();
-	let killed = child.kill();
-	let exited = child.wait();
-	let was_busy = while_running?;
-	killed?;
-	exited?;
-	let reopened = Destination::acquire(&root, &options, None)?;
+	let result = Destination::acquire(&root, &FetchOptions::default(), None);
 
 	// -- Check
-	assert!(was_busy);
-	assert!(reopened.state_dir.is_dir());
-	Ok(())
-}
-
-#[test]
-fn test_destination_acquire_lock_child() -> Result<()> {
-	// -- Setup & Fixtures
-	let Ok(root) = std::env::var(LOCK_FIXTURE_ENV) else {
-		return Ok(());
-	};
-	let root = SPath::from(root);
-	let fixture = root.parent().ok_or("Child destination should have a parent")?;
-
-	// -- Exec
-	let destination = Destination::acquire(&root, &FetchOptions::default(), None)?;
-	let ready = fixture.join("ready");
-	fs::write(ready.as_std_path(), [])?;
-	io::copy(&mut io::stdin().lock(), &mut io::sink())?;
-
-	// -- Check
-	assert!(destination.state_dir.is_dir());
+	assert!(matches!(result, Err(Error::UnsafePath(path)) if path == storage));
+	assert_eq!(fs::read(existing.as_std_path())?.as_slice(), b"unrelated data");
+	assert!(!storage.join(STATE_MARKER).exists());
 	Ok(())
 }
 

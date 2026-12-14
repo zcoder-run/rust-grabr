@@ -58,4 +58,6 @@ With pruning enabled, a previously managed file can be removed if it has no loca
 
 By default, each output directory contains a private `.grabr/` directory. `.grabr/states/` holds ownership records and pending publication journals. `.grabr/.cache/` holds temporary staging data and reusable downloads; it can be removed between fetches without losing ownership. Keep `.grabr/states/` even when clearing the cache.
 
-`with_state_dir` puts both subdirectories under a custom storage root. Destination locks remain in the sibling `.grabr-coordination/` directory.
+`with_state_dir` puts both subdirectories under a custom storage root. Keep custom storage outside all destination trees.
+
+`grabr` does not lock or register destinations. Callers must serialize fetches to the same resolved destination, even when they use different state roots, and must not use overlapping directories as separate destinations. Existing `.grabr-coordination/` records are ignored and are not removed automatically.

@@ -39,7 +39,7 @@ flowchart LR
 - **Remote origin**: serves a single HTTP(S) resource or an HTTP(S) Git repository.
 - **git**: runs only for Git retrieval. The executable must be on `PATH`; commands use isolated configuration and a disposable bare object database.
 - **Local source**: supplies file bytes and filesystem metadata without rewriting the source.
-- **Sync storage**: includes published files, private state and staging inside the destination by default, and sibling destination coordination records.
+- **Sync storage**: includes published files, private state, and staging inside the destination by default.
 
 ### grabr Execution
 
@@ -50,7 +50,7 @@ flowchart TD
   fetch_local -->|adapter callbacks| execute
   fetch_web -->|adapter callbacks| execute
   execute -->|fetch options| Operation
-  execute -->|destination lease| Destination
+  execute -->|fetch options| Destination
   execute -->|staged batch| publication
 ```
 
@@ -58,7 +58,7 @@ flowchart TD
 - **fetch_web**: dispatches to HTTP or Git. Both adapters supply the same discovery contract.
 - **execute**: runs source preparation and discovery on blocking workers, recovers pending publication before discovery, and assembles the final report.
 - **Operation**: compiles filters, tracks the deadline and size budget, and coordinates bounded staging workers.
-- **Destination**: resolves paths and holds the nonblocking OS lease. The preparation callback acquires it before recovery, independently of the chosen state root.
+- **Destination**: resolves paths and sets up state and cache storage before recovery. It does not lock or register the destination.
 - **publication**: `src/engine/sync/publication.rs` invokes the read-only planner in `src/engine/sync/decisions.rs`, validates the batch, and applies eligible actions. It also handles recovery before staging.
 
 The discovery contract is a complete list of validated `ContentPath` entries, each with a reader input and optional exact size. `Discovery` also carries retrieval metadata, optional cache work, and any payload bytes already read for an unselected resource. An error is not an empty listing. `Operation` applies selection and charges exact sizes before staging; unknown-size streams share the remaining budget. Publication receives staged sizes, BLAKE3 hashes, and materialized payloads rather than source-specific readers.
@@ -83,7 +83,7 @@ erDiagram
 - **CacheRecord**: `http-cache.json` holds validators, requested and effective URL digests, and the expected name, classification, size, and hash of the body.
 - **Payload**: `http-cache-body` is reusable only after verification; losing it does not change ownership.
 
-The default storage root is `.grabr` inside the resolved destination. `states/<identity>/` holds the manifest and publication journal; `.cache/<identity>/` holds staging and reusable HTTP data. The default identity is derived from the destination name. `with_state_dir` overrides the storage root, uses an identity derived from the absolute resolved destination path, and does not migrate ownership between configured roots. The sibling `.grabr-coordination` directory still holds registration and lock files independently of the storage root. Registrations reserve destination scopes; only the manifest records file ownership. `.grabr` is reserved in published paths.
+The default storage root is `.grabr` inside the resolved destination. `states/<identity>/` holds the manifest and publication journal; `.cache/<identity>/` holds staging and reusable HTTP data. The default identity is derived from the destination name. `with_state_dir` overrides the storage root, uses an identity derived from the absolute resolved destination path, and does not migrate ownership between configured roots. Old `.grabr-coordination` records are ignored and left in place. Only the manifest records file ownership. `.grabr` is reserved in published paths.
 
 On first use of the new layout, a marked legacy state directory for the same identity moves as a unit into `states/` if the new location does not exist. This preserves the manifest and any pending journal together. Old cache and staging files inside a moved directory are not reused. If the rename cannot be performed, the fetch returns a filesystem error without creating a replacement baseline.
 
@@ -97,7 +97,7 @@ sequenceDiagram
   participant publication
   participant state as Sync state
   participant target as Target files
-  execute->>publication: Recover under lease
+  execute->>publication: Recover pending publication
   publication->>state: Load manifest and intent
   opt Pending intent
     publication->>target: Inspect target and witness when needed
@@ -140,7 +140,7 @@ HTTP ownership binds to the normalized **requested** URL, not the redirect targe
 | Ownership and publication | [`src/engine/sync/manifest.rs`](../../src/engine/sync/manifest.rs) persists ownership. [`src/engine/sync/decisions.rs`](../../src/engine/sync/decisions.rs) plans actions. [`src/engine/sync/publication.rs`](../../src/engine/sync/publication.rs) applies and recovers transitions.                                         |
 | HTTP support              | [`src/fetch/web/http/retrieve.rs`](../../src/fetch/web/http/retrieve.rs) performs requests and streaming. [`src/fetch/web/http/response.rs`](../../src/fetch/web/http/response.rs) classifies and names responses. [`src/fetch/web/http/cache.rs`](../../src/fetch/web/http/cache.rs) handles validators and reusable bodies. |
 | Git support               | [`src/fetch/web/git/source.rs`](../../src/fetch/web/git/source.rs) resolves locators, refs, and paths. [`src/fetch/web/git/command.rs`](../../src/fetch/web/git/command.rs) isolates subprocesses. [`src/fetch/web/git/content.rs`](../../src/fetch/web/git/content.rs) lists and opens pinned blobs.                         |
-| Contract coverage         | `tests/tests-cross-source.rs` exercises public synchronization across local, HTTP, and Git. Engine unit tests cover destination coordination and publication recovery.                                                                                                                                                        |
+| Contract coverage         | `tests/tests-cross-source.rs` exercises public synchronization across local, HTTP, and Git. Engine unit tests cover destination storage, path safety, and publication recovery.                                                                                                                                             |
 
 ## Design Considerations
 
@@ -154,6 +154,6 @@ HTTP ownership binds to the normalized **requested** URL, not the redirect targe
 
 - **Disk and memory costs differ by source.** Staging streams payloads to disk and keeps listing metadata in memory. Git also buffers capped command metadata, can download objects outside the selected subtree, and uses temporary files for blob extraction. Publication validates staged payloads and verifies the final copy; neither the logical byte limit nor reported transfer bytes measure peak disk usage.
 
-- **Filesystem safety has explicit boundaries.** The lease coordinates `grabr` operations, not external editors or directory renames. Path and byte rechecks narrow races but do not pin directories or provide an atomic snapshot. Use trusted local directories and a filesystem that supports locks, hard links, and rename replacement. A custom state root does not remove the need for sibling coordination beside the destination.
+- **Filesystem safety has explicit boundaries.** Callers must serialize fetches to the same resolved destination regardless of the state root, avoid overlapping destination trees, and keep custom state roots outside all destination trees. Path and byte rechecks narrow races with external editors and directory renames but do not pin directories or provide an atomic snapshot. Use trusted local directories and a filesystem that supports hard links and rename replacement.
 
 - **Retrieval is not a sandbox or content processor.** Applications that accept untrusted URLs must apply their own outbound network policy. Git accepts HTTP(S) only, rejects embedded credentials and query parameters, does not follow redirects, and does not prompt for credentials. The library does not crawl pages, render JavaScript, transform content, extract archives, merge conflicts, or synchronize in both directions.
