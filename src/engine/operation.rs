@@ -1,3 +1,5 @@
+#![doc = include_str!("../../docs/rustdoc/engine/operation.md")]
+
 use super::destination::Destination;
 use super::selection::{ContentPath, Selection, check_path_collisions};
 use crate::{Error, FetchOptions, Result};

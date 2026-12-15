@@ -1,3 +1,5 @@
+#![doc = include_str!("../../docs/rustdoc/engine/execute.md")]
+
 use super::destination::Destination;
 use super::operation::{Content, Operation, SourceFile, StagedBatch};
 use super::selection::ContentPath;

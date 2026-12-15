@@ -1,3 +1,5 @@
+#![doc = include_str!("../../../../docs/rustdoc/fetch/web/http/cache.md")]
+
 use super::{media_is_html, single_header};
 use crate::Result;
 use crate::engine::{

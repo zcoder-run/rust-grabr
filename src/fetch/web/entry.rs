@@ -16,6 +16,7 @@ use url::Url;
 ///
 /// Run this future on Tokio with I/O and time enabled. Git retrieval requires `git`
 /// on `PATH`; use [`WebStrategy::Http`] to download a Git provider's web page instead.
+#[doc = include_str!("../../../docs/rustdoc/fetch/web/entry/fetch_web.md")]
 pub async fn fetch_web(params: FetchWebParams) -> Result<FetchResult> {
 	let FetchWebParams {
 		url,

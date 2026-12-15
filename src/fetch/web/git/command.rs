@@ -1,3 +1,5 @@
+#![doc = include_str!("../../../../docs/rustdoc/fetch/web/git/command.md")]
+
 use crate::{Error, Result};
 use simple_fs::SPath;
 use std::env;

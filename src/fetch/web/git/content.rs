@@ -1,3 +1,5 @@
+#![doc = include_str!("../../../../docs/rustdoc/fetch/web/git/content.md")]
+
 use super::command::GitWorkspace;
 use super::source::{ResolvedGit, is_oid};
 use crate::engine::{ContentPath, Destination, Discovery, FetchTarget, Operation, RetrievalMetadata, SourceFile};

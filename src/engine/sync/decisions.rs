@@ -1,3 +1,5 @@
+#![doc = include_str!("../../../docs/rustdoc/engine/sync/decisions.md")]
+
 use super::super::destination::{Destination, TargetKind, validate_target_names};
 use super::super::operation::{Operation, StagedBatch, StagedFile};
 use super::super::selection::{ContentPath, check_path_collisions};

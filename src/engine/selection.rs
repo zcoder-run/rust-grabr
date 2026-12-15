@@ -1,3 +1,5 @@
+#![doc = include_str!("../../docs/rustdoc/engine/selection.md")]
+
 use crate::{Error, FetchOptions, Result};
 use globset::{Glob, GlobBuilder, GlobSet, GlobSetBuilder};
 use simple_fs::SPath;

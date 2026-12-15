@@ -1,3 +1,5 @@
+#![doc = include_str!("../../../docs/rustdoc/engine/sync/manifest.md")]
+
 use super::super::destination::{Destination, is_redirect, sync_directory, validate_target_names};
 use super::super::selection::{ContentPath, check_path_collisions};
 use crate::{Error, Result};

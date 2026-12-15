@@ -1,3 +1,5 @@
+#![doc = include_str!("../../docs/rustdoc/engine/destination.md")]
+
 use super::selection::ContentPath;
 use crate::{Error, FetchOptions, Result};
 use simple_fs::{SPath, current_dir};

@@ -1,3 +1,5 @@
+#![doc = include_str!("../../../docs/rustdoc/engine/sync/publication.md")]
+
 use super::super::destination::{Destination, PUBLICATION_PREFIX, is_redirect, sync_directory, validate_target_names};
 use super::super::operation::{Operation, StagedBatch, StagedPayload};
 use super::super::selection::ContentPath;

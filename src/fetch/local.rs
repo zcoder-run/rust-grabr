@@ -1,3 +1,5 @@
+#![doc = include_str!("../../docs/rustdoc/fetch/local.md")]
+
 use crate::engine::ContentPath;
 use crate::engine::{Content, Operation, SourceFile};
 use crate::engine::{Destination, LocalSource, is_redirect};
@@ -14,6 +16,7 @@ use std::path::Path;
 /// An explicitly requested symbolic link is rejected. Symbolic links encountered while
 /// walking a directory are skipped. Run this future on Tokio with time enabled if a
 /// timeout is configured.
+#[doc = include_str!("../../docs/rustdoc/fetch/local/fetch_local.md")]
 pub async fn fetch_local(params: FetchLocalParams) -> Result<FetchResult> {
 	let FetchLocalParams {
 		path,

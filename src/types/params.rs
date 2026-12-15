@@ -2,6 +2,7 @@ use simple_fs::SPath;
 use std::time::Duration;
 
 /// Shared configuration for content selection, limits, and synchronization.
+#[doc = include_str!("../../docs/rustdoc/types/params/fetch-options.md")]
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct FetchOptions {

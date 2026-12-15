@@ -1,3 +1,5 @@
+#![doc = include_str!("../../../../docs/rustdoc/fetch/web/http/retrieve.md")]
+
 use super::response::decode_utf8;
 use super::{CacheKey, CacheRecord, Validator};
 use super::{filename, media_is_html, prefix_is_html, single_header};
