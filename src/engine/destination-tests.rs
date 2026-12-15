@@ -12,6 +12,8 @@ fn test_destination_acquire_resolves_and_preserves_sibling_identity() -> Result<
 	let root = original.join("absent/content");
 	simple_fs::ensure_dir(root.parent().ok_or("Should have a parent")?)?;
 	let options = FetchOptions::default();
+	let hash = blake3::hash(b"content");
+	let storage_name = format!("sibling-{}", bs58::encode(hash.as_bytes()).into_string());
 
 	// -- Exec
 	assert!(!root.exists());
@@ -26,12 +28,13 @@ fn test_destination_acquire_resolves_and_preserves_sibling_identity() -> Result<
 
 	// -- Check
 	assert_eq!(next.root, moved.join("absent/content").canonicalize()?);
+	assert_eq!(identity, format!("sibling-{}", hash.to_hex()));
 	assert_eq!(next.identity, identity);
-	assert_eq!(state, root.join(".grabr/states").join(&identity));
-	assert_eq!(cache, root.join(".grabr/.cache").join(&identity));
+	assert_eq!(state, root.join(".grabr/states").join(&storage_name));
+	assert_eq!(cache, root.join(".grabr/.cache").join(&storage_name));
 	assert_eq!(
 		next.staging_root()?,
-		next.root.join(".grabr/.cache").join(&identity).join("staging")
+		next.root.join(".grabr/.cache").join(&storage_name).join("staging")
 	);
 	assert!(next.state_dir.is_dir());
 	assert!(
@@ -211,12 +214,47 @@ fn test_destination_acquire_migrates_legacy_sibling_state() -> Result<()> {
 	let destination = Destination::acquire(&root, &options, None)?;
 
 	// -- Check
-	assert_eq!(destination.state_dir, root.join(".grabr/states").join(&identity));
+	let hash = blake3::hash(b"content");
+	let storage_name = format!("sibling-{}", bs58::encode(hash.as_bytes()).into_string());
+	assert_eq!(destination.state_dir, root.join(".grabr/states").join(&storage_name));
 	assert_eq!(
 		fs::read(destination.state_dir.join("fixture").as_std_path())?.as_slice(),
 		b"saved state"
 	);
 	assert!(!legacy_state.exists());
+	Ok(())
+}
+
+#[test]
+fn test_destination_acquire_migrates_hex_sibling_storage() -> Result<()> {
+	// -- Setup & Fixtures
+	let fixture = fixture_dir("test_destination_acquire_migrates_hex_sibling_storage")?;
+	let root = fixture.join("content");
+	let storage = root.join(STORAGE_DIR);
+	let hash = blake3::hash(b"content");
+	let identity = format!("sibling-{}", hash.to_hex());
+	let storage_name = format!("sibling-{}", bs58::encode(hash.as_bytes()).into_string());
+	let old_state = storage.join("states").join(&identity);
+	let old_cache = storage.join(".cache").join(&identity);
+	simple_fs::ensure_dir(&old_state)?;
+	simple_fs::ensure_dir(&old_cache)?;
+	fs::write(storage.join(STATE_MARKER).as_std_path(), b"")?;
+	fs::write(old_state.join("manifest.json").as_std_path(), b"saved state")?;
+	fs::write(old_cache.join("http-cache.json").as_std_path(), b"saved cache")?;
+
+	// -- Exec
+	let destination = Destination::acquire(&root, &FetchOptions::default(), None)?;
+	let state = destination.checked_state_dir()?;
+	let cache = destination.checked_cache_dir()?;
+
+	// -- Check
+	assert_eq!(destination.identity, identity);
+	assert_eq!(state, storage.join("states").join(&storage_name));
+	assert_eq!(cache, storage.join(".cache").join(&storage_name));
+	assert_eq!(fs::read(state.join("manifest.json").as_std_path())?.as_slice(), b"saved state");
+	assert_eq!(fs::read(cache.join("http-cache.json").as_std_path())?.as_slice(), b"saved cache");
+	assert!(!old_state.exists());
+	assert!(!old_cache.exists());
 	Ok(())
 }
 

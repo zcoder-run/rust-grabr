@@ -4,6 +4,7 @@
 
 mod engine;
 mod fetch;
+mod support;
 mod types;
 
 pub use fetch::{fetch_local, fetch_s3, fetch_web};

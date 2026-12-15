@@ -45,8 +45,10 @@ globset = "0.4"
 same-file = "1"
 simple-fs = "0.13.0"
 tempfile = "3"
+# -- Hashing / Encoding
+blake3 = "1"
+bs58 = "0.5"
+unicode-normalization = "0.1"
 # -- Others
 derive_more = { version = "2", features = ["from", "display"] }
-blake3 = "1"
-unicode-normalization = "0.1"
 

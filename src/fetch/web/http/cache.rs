@@ -1,11 +1,12 @@
 #![doc = include_str!("../../../../docs/rustdoc/fetch/web/http/cache.md")]
 
 use super::{media_is_html, single_header};
-use crate::Result;
+use crate::{Error, Result};
 use crate::engine::{
 	ContentPath, Destination, Operation, StagedFile, deserialize_path, is_redirect, serialize_path,
 	validate_target_names, write_state,
 };
+use crate::support::hash::hash_reader;
 use reqwest::RequestBuilder;
 use reqwest::header::{
 	CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_TYPE, ETAG, HeaderMap, HeaderName, HeaderValue, IF_MODIFIED_SINCE,
@@ -103,25 +104,12 @@ impl CacheRecord {
 			return Ok(None);
 		}
 
-		let mut hash = blake3::Hasher::new();
-		let mut buffer = [0; 32 * 1024];
-		let mut remaining = self.size;
-		loop {
-			operation.check_deadline()?;
-			match file.read(&mut buffer) {
-				Ok(0) => break,
-				Ok(count) => {
-					let Some(left) = remaining.checked_sub(count as u64) else {
-						return Ok(None);
-					};
-					remaining = left;
-					hash.update(&buffer[..count]);
-				}
-				Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
-				Err(_) => return Ok(None),
-			}
-		}
-		if remaining != 0 || hash.finalize().to_hex().as_str() != self.hash || file.rewind().is_err() {
+		let hash = match hash_reader(&mut file, self.size, || operation.check_deadline()) {
+			Ok(Some(hash)) => hash,
+			Ok(None) | Err(Error::Io(_)) => return Ok(None),
+			Err(error) => return Err(error),
+		};
+		if hash.to_hex().as_str() != self.hash || file.rewind().is_err() {
 			return Ok(None);
 		}
 		Ok(Some(file))

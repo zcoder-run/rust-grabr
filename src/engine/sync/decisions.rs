@@ -4,12 +4,13 @@ use super::super::destination::{Destination, TargetKind, validate_target_names};
 use super::super::operation::{Operation, StagedBatch, StagedFile};
 use super::super::selection::{ContentPath, check_path_collisions};
 use super::manifest::{ManagedFile, Manifest};
+use crate::support::hash::hash_reader;
 use crate::types::FileOutcome;
 use crate::{ConflictReason, Error, FetchedFile, Result};
 use simple_fs::SPath;
 use std::collections::BTreeMap;
 use std::fs::File;
-use std::io::{self, Read};
+use std::io;
 
 /// One decision and the evidence publication must revalidate before applying it.
 pub(crate) struct PlannedFile<'a> {
@@ -241,34 +242,19 @@ pub(crate) fn fingerprint(operation: &Operation, path: &SPath) -> Result<Fingerp
 		return Err(changed());
 	}
 
-	let mut hash = blake3::Hasher::new();
-	let mut size = 0u64;
-	let mut buffer = [0; 32 * 1024];
-	loop {
-		operation.check_deadline()?;
-		let n = match file.read(&mut buffer) {
-			Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
-			result => result.map_err(filesystem)?,
-		};
-		if n == 0 {
-			break;
-		}
-		let count = u64::try_from(n).map_err(|_| Error::AccountingOverflow)?;
-		size = size.checked_add(count).ok_or(Error::AccountingOverflow)?;
-		if size > before.len() {
-			return Err(changed());
-		}
-		hash.update(&buffer[..n]);
-	}
+	let size = before.len();
+	let hash = hash_reader(&mut file, size, || operation.check_deadline())
+		.map_err(|error| match error {
+			Error::Io(source) => filesystem(source),
+			other => other,
+		})?
+		.ok_or_else(changed)?;
 
 	let after = file.metadata().map_err(filesystem)?;
-	if size != before.len() || size != after.len() || before.modified().ok() != after.modified().ok() {
+	if size != after.len() || before.modified().ok() != after.modified().ok() {
 		return Err(changed());
 	}
-	Ok(Fingerprint {
-		size,
-		hash: hash.finalize(),
-	})
+	Ok(Fingerprint { size, hash })
 }
 
 // endregion: --- Support

@@ -1,6 +1,7 @@
 #![doc = include_str!("../../docs/rustdoc/engine/destination.md")]
 
 use super::selection::ContentPath;
+use crate::support::hash::encode_base58;
 use crate::{Error, FetchOptions, Result};
 use simple_fs::{SPath, current_dir};
 use std::collections::BTreeMap;
@@ -59,15 +60,17 @@ impl Destination {
 		}
 		check_state_ancestors(&root)?;
 
-		let identity = if custom_state {
-			format!("absolute-{}", blake3::hash(root.as_str().as_bytes()).to_hex())
+		let (identity, storage_name) = if custom_state {
+			let identity = format!("absolute-{}", blake3::hash(root.as_str().as_bytes()).to_hex());
+			(identity.clone(), identity)
 		} else {
-			format!("sibling-{}", blake3::hash(name.as_bytes()).to_hex())
+			let hash = blake3::hash(name.as_bytes());
+			(format!("sibling-{}", hash.to_hex()), format!("sibling-{}", encode_base58(&hash)))
 		};
 		let states = state_root.join("states");
-		let state_dir = states.join(&identity);
+		let state_dir = states.join(&storage_name);
 		let cache = state_root.join(".cache");
-		let cache_dir = cache.join(&identity);
+		let cache_dir = cache.join(&storage_name);
 		let legacy_root = if custom_state {
 			state_root.clone()
 		} else {
@@ -82,6 +85,10 @@ impl Destination {
 		}
 		ensure_directory(&states)?;
 		ensure_directory(&cache)?;
+		if !custom_state {
+			migrate_storage_name(&states, &identity, &state_dir)?;
+			migrate_storage_name(&cache, &identity, &cache_dir)?;
+		}
 		ensure_directory(&cache_dir)?;
 		open_state_directory(&legacy_root, &states, &state_dir, &identity)?;
 
@@ -192,6 +199,16 @@ fn init_private_storage(path: &SPath) -> Result<()> {
 
 fn has_state_marker(path: &SPath) -> Result<bool> {
 	Ok(metadata(&path.join(STATE_MARKER))?.is_some_and(|meta| meta.is_file() && !is_redirect(&meta)))
+}
+
+fn migrate_storage_name(parent: &SPath, old_name: &str, new_path: &SPath) -> Result<()> {
+	let old_path = parent.join(old_name);
+	if metadata(new_path)?.is_none() && metadata(&old_path)?.is_some() {
+		require_directory(&old_path)?;
+		fs::rename(old_path.as_std_path(), new_path.as_std_path()).map_err(|error| filesystem_error(&old_path, error))?;
+		sync_directory(parent).map_err(|error| filesystem_error(parent, error))?;
+	}
+	Ok(())
 }
 
 fn open_state_directory(legacy_root: &SPath, states: &SPath, state_dir: &SPath, identity: &str) -> Result<()> {
