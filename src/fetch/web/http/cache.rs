@@ -21,7 +21,7 @@ use url::Url;
 
 const RECORD: &str = "http-cache.json";
 const BODY: &str = "http-cache-body";
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 
 /// Disposable metadata, bound to both the requested resource and the effective request URL.
 #[derive(Deserialize, Serialize)]

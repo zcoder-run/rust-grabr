@@ -1,6 +1,6 @@
 #![doc = include_str!("../../../../docs/rustdoc/fetch/web/http/retrieve.md")]
 
-use super::response::decode_utf8;
+use super::response::{archive_extension, archive_extension_from_prefix, decode_utf8};
 use super::throttle::RequestThrottle;
 use super::{CacheKey, CacheRecord, Validator};
 use super::{filename, media_is_html, prefix_is_html, single_header};
@@ -208,6 +208,7 @@ fn response_resource(
 	let exact_size = response.content_length();
 	let suggested = single_header(response.headers(), CONTENT_DISPOSITION).map(str::to_owned);
 	let media = media_is_html(response.headers());
+	let mut extension = archive_extension(response.headers());
 	let final_url = response.url().clone();
 	let mut stream = NetworkReader {
 		response,
@@ -221,10 +222,14 @@ fn response_resource(
 		html
 	} else {
 		(&mut stream).take(PREFIX_LIMIT).read_to_end(&mut prefix).map_err(read_error)?;
-		prefix_is_html(&prefix)
+		let html = prefix_is_html(&prefix);
+		if !html {
+			extension = archive_extension_from_prefix(&prefix);
+		}
+		html
 	};
 	operation.check_deadline()?;
-	let mut path = filename(suggested.as_deref(), &final_url, html)?;
+	let mut path = filename(suggested.as_deref(), &final_url, html, extension)?;
 	if let Some(root) = scope {
 		path = scoped_path(&final_url, root, &path)?;
 	}
@@ -657,7 +662,7 @@ mod tests {
 		let root = Url::parse("https://example.com/docs/")?;
 		let child = root.join("some%20dir/nested/")?;
 		let unsafe_child = root.join("some%2Fdir/nested/")?;
-		let name = filename(None, &child, true)?;
+		let name = filename(None, &child, true, None)?;
 
 		// -- Exec & Check
 		assert_eq!(
