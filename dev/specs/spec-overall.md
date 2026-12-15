@@ -7,7 +7,7 @@
 | Entry point                                 | Supported input                          | Result kind                          |
 | ------------------------------------------- | ---------------------------------------- | ------------------------------------ |
 | [`fetch_local`](../../src/fetch/local.rs)   | Regular file or directory                | `LocalFile`, `LocalDir`              |
-| [`fetch_web`](../../src/fetch/web/entry.rs) | One HTTP(S) response                     | `WebPage`, `WebFile`                 |
+| [`fetch_web`](../../src/fetch/web/entry.rs) | HTTP(S) resource and eligible links      | `WebPage`, `WebFile`                 |
 | [`fetch_web`](../../src/fetch/web/entry.rs) | HTTP(S) Git repository, subtree, or file | `GitRepo`, `GitTree`, `GitFile`      |
 | [`fetch_s3`](../../src/fetch/s3.rs)         | Reserved S3 parameters                   | Not implemented; panics when awaited |
 
@@ -36,7 +36,7 @@ flowchart LR
 
 - **caller**: drives the fetch future on Tokio. Web retrieval requires I/O and time enabled; local retrieval with an operation timeout requires time enabled.
 - **grabr**: interprets the source, selects and stages content, and synchronizes the destination in the caller's process.
-- **Remote origin**: serves a single HTTP(S) resource or an HTTP(S) Git repository.
+- **Remote origin**: serves HTTP(S) resources or an HTTP(S) Git repository.
 - **git**: runs only for Git retrieval. The executable must be on `PATH`; commands use isolated configuration and a disposable bare object database.
 - **Local source**: supplies file bytes and filesystem metadata without rewriting the source.
 - **Sync storage**: includes published files, private state, and staging inside the destination by default.
@@ -129,6 +129,12 @@ Recovery does not replay a target replacement or deletion. It can confirm a tran
 
 HTTP ownership binds to the normalized **requested** URL, not the redirect target. Git ownership binds to the repository, selection kind, and content root, not the branch, tag, or resolved commit. Local ownership binds to the resolved source path and kind. Remote binding digests do not persist raw URLs; the HTTP result source omits credentials, query, and fragment. A different binding is rejected when applicable durable state exists.
 
+### HTTP Request Pacing
+
+`FetchWebParams::throttle_ms` is an optional signed millisecond delay. `None` uses 100 ms, `Some(0)` disables throttling, and negative values are invalid for HTTP retrieval. Git ignores the setting.
+
+One request throttle is created per HTTP fetch and checked before every send in the adapter's request loop. The starting request is exempt; redirect hops, unconditional cache retries, and discovered links all wait the full configured delay before sending. Waits count toward the operation deadline and check for cancellation. Independent fetches do not share timing state.
+
 ### Key Files
 
 | Responsibility            | Files                                                                                                                                                                                                                                                                                                                         |
@@ -156,4 +162,4 @@ HTTP ownership binds to the normalized **requested** URL, not the redirect targe
 
 - **Filesystem safety has explicit boundaries.** Callers must serialize fetches to the same resolved destination regardless of the state root, avoid overlapping destination trees, and keep custom state roots outside all destination trees. Path and byte rechecks narrow races with external editors and directory renames but do not pin directories or provide an atomic snapshot. Use trusted local directories and a filesystem that supports hard links and rename replacement.
 
-- **Retrieval is not a sandbox or content processor.** Applications that accept untrusted URLs must apply their own outbound network policy. Git accepts HTTP(S) only, rejects embedded credentials and query parameters, does not follow redirects, and does not prompt for credentials. The library does not crawl pages, render JavaScript, transform content, extract archives, merge conflicts, or synchronize in both directions.
+- **Retrieval is not a sandbox or a browser.** Applications that accept untrusted URLs must apply their own outbound network policy. Git accepts HTTP(S) only, rejects embedded credentials and query parameters, does not follow redirects, and does not prompt for credentials. HTTP link walking is scoped to the starting response's effective origin and base directory. The library does not render JavaScript, extract archives, merge conflicts, or synchronize in both directions.

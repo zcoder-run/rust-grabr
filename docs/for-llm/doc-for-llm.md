@@ -32,6 +32,7 @@ pub struct FetchWebParams {
     pub options: FetchOptions,
     pub strategy: WebStrategy,
     pub max_link_depth: usize,
+    pub throttle_ms: Option<i32>,
 }
 
 #[non_exhaustive]
@@ -63,11 +64,11 @@ pub struct FetchOptions {
 
 Constructors: `FetchLocalParams::new(path, dest_dir)`, `FetchWebParams::new(url, dest_dir)`, `FetchS3Params::new(bucket, dest_dir)`.
 
-Defaults: `FetchOptions` has concurrency `8`; patterns, limits, timeout, and state directory are unset; pruning and adoption are false; HTML options are unset. Web params default to `WebStrategy::Auto` and link depth `100`. S3 params default to no prefix, key, region, or endpoint.
+Defaults: `FetchOptions` has concurrency `8`; patterns, limits, timeout, and state directory are unset; pruning and adoption are false; HTML options are unset. Web params default to `WebStrategy::Auto`, link depth `100`, and `throttle_ms: None` (an effective HTTP delay of 100 ms). S3 params default to no prefix, key, region, or endpoint.
 
 Shared builders on `FetchOptions` and all three parameter types: `with_include`, `append_include`, `append_includes`, `with_exclude`, `append_exclude`, `append_excludes`, `with_max_files`, `with_max_size`, `with_timeout`, `with_concurrency`, `with_prune`, `with_adopt_existing`, `with_state_dir`, `with_html_slim`, `with_html_to_md`. Parameter types also provide `with_options`.
 
-Web builders: `with_strategy`, `with_max_link_depth`. S3 builders: `with_prefix`, `with_key`, `with_region`, `with_endpoint`.
+Web builders: `with_strategy`, `with_max_link_depth`, `with_throttle_ms`. S3 builders: `with_prefix`, `with_key`, `with_region`, `with_endpoint`.
 
 ### Strategy and results
 
@@ -203,6 +204,8 @@ Default state and cache paths are under destination `.grabr/`. `.grabr/states/` 
 Local file fetches use the source filename. Directory traversal skips symbolic links; explicitly requested symbolic links are rejected. Source checks detect changes during retrieval but do not provide a filesystem snapshot.
 
 HTTP follows eligible HTML links to depth `100` by default; depth `0` retrieves only the starting resource. Links must remain on the effective origin and within the base directory. Fragments are deduplicated, query links are skipped, and inspected HTML is limited to 8 MiB. Linked `404` and `410` responses are skipped; a missing starting resource or another crawl failure fails the operation. Redirects are handled explicitly, HTTPS is not downgraded, and credentials are sent only to the original origin.
+
+HTTP throttling is per fetch. The first request is not delayed. Each later request, including redirect hops, cache retries, and discovered links, waits the configured interval before sending. Zero disables throttling, negative values return `Error::InvalidConfiguration`, and the operation timeout includes the wait. Git ignores the setting.
 
 Git reads regular blobs from an immutable commit without checking out a working tree. S3 retrieval is not implemented.
 

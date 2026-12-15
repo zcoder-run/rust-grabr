@@ -43,6 +43,10 @@ pub struct FetchWebParams {
 
 	/// Maximum HTTP link depth from the starting resource. Defaults to 100; zero disables walking.
 	pub max_link_depth: usize,
+
+	/// Delay before each HTTP request after the first, in milliseconds. Defaults to 100 when unset.
+	/// Zero disables throttling. Negative values are invalid for HTTP retrieval. Git ignores this setting.
+	pub throttle_ms: Option<i32>,
 }
 
 /// Configuration reserved for future S3 retrieval.
@@ -90,6 +94,7 @@ impl FetchWebParams {
 			options: FetchOptions::default(),
 			strategy: WebStrategy::default(),
 			max_link_depth: 100,
+			throttle_ms: None,
 		}
 	}
 }
@@ -214,6 +219,12 @@ impl FetchWebParams {
 	/// Sets the HTTP link depth. Zero fetches only the starting resource. Git ignores this setting.
 	pub fn with_max_link_depth(mut self, max_link_depth: usize) -> Self {
 		self.max_link_depth = max_link_depth;
+		self
+	}
+
+	/// Sets the delay before each HTTP request after the first. Zero disables throttling.
+	pub fn with_throttle_ms(mut self, throttle_ms: i32) -> Self {
+		self.throttle_ms = Some(throttle_ms);
 		self
 	}
 }

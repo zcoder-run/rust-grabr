@@ -24,11 +24,12 @@ pub async fn fetch_web(params: FetchWebParams) -> Result<FetchResult> {
 		options,
 		strategy,
 		max_link_depth,
+		throttle_ms,
 	} = params;
 	let runtime = Handle::current();
 	execute(
 		options,
-		move |operation| prepare(operation, &url, &dest_dir, strategy),
+		move |operation| prepare(operation, &url, &dest_dir, strategy, throttle_ms),
 		move |operation, target, input| match input {
 			WebInput::Http(input) => http::discover(operation, target, input, &runtime, max_link_depth)
 				.map(|discovery| discovery.map(Body::Http)),
@@ -56,6 +57,7 @@ fn prepare(
 	raw: &str,
 	dest_dir: &SPath,
 	strategy: WebStrategy,
+	throttle_ms: Option<i32>,
 ) -> Result<(FetchTarget, WebInput)> {
 	let invalid = || Error::InvalidConfiguration("expected an HTTP(S) source URL with a host".into());
 	let url = Url::parse(raw).map_err(|_| invalid())?;
@@ -68,7 +70,7 @@ fn prepare(
 		return Ok((target, WebInput::Git(git)));
 	}
 
-	let (input, binding, source) = http::prepare(url)?;
+	let (input, binding, source) = http::prepare(url, throttle_ms)?;
 	let destination = Destination::acquire(dest_dir, &operation.options, None)?;
 	let target = FetchTarget {
 		destination,

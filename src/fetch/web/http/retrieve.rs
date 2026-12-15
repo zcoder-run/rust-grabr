@@ -1,6 +1,7 @@
 #![doc = include_str!("../../../../docs/rustdoc/fetch/web/http/retrieve.md")]
 
 use super::response::decode_utf8;
+use super::throttle::RequestThrottle;
 use super::{CacheKey, CacheRecord, Validator};
 use super::{filename, media_is_html, prefix_is_html, single_header};
 use crate::engine::{CacheStaged, Discovery, FetchTarget, Operation};
@@ -21,6 +22,7 @@ pub(in crate::fetch::web) struct HttpInput {
 	url: Url,
 	auth: Option<(String, String)>,
 	key: CacheKey,
+	throttle: RequestThrottle,
 }
 
 pub(in crate::fetch::web) enum HttpBody {
@@ -56,7 +58,11 @@ const MAX_REDIRECTS: usize = 8;
 const PREFIX_LIMIT: u64 = 8 * 1024;
 const LINK_INSPECTION_LIMIT: usize = 8 * 1024 * 1024;
 
-pub(in crate::fetch::web) fn prepare(mut url: Url) -> Result<(HttpInput, SourceBinding, String)> {
+pub(in crate::fetch::web) fn prepare(
+	mut url: Url,
+	throttle_ms: Option<i32>,
+) -> Result<(HttpInput, SourceBinding, String)> {
+	let throttle = RequestThrottle::new(throttle_ms)?;
 	url.set_fragment(None);
 	let binding = SourceBinding::http(url.as_str())?;
 	let key = CacheKey::for_url(&url);
@@ -76,7 +82,16 @@ pub(in crate::fetch::web) fn prepare(mut url: Url) -> Result<(HttpInput, SourceB
 	url.set_username("")
 		.map_err(|_| Error::InvalidConfiguration("expected an HTTP(S) source URL with a host".into()))?;
 	let source = format!("{}{}", url.origin().ascii_serialization(), url.path());
-	Ok((HttpInput { url, auth, key }, binding, source))
+	Ok((
+		HttpInput {
+			url,
+			auth,
+			key,
+			throttle,
+		},
+		binding,
+		source,
+	))
 }
 
 pub(in crate::fetch::web) fn is_web_url(url: &Url) -> bool {
@@ -103,7 +118,7 @@ fn into_reader(body: HttpBody) -> Result<(Box<dyn Read>, bool)> {
 pub(in crate::fetch::web) fn discover(
 	operation: &Operation,
 	target: &mut FetchTarget,
-	input: HttpInput,
+	mut input: HttpInput,
 	runtime: &Handle,
 	max_link_depth: usize,
 ) -> Result<Discovery<HttpBody>> {
@@ -120,8 +135,9 @@ pub(in crate::fetch::web) fn discover(
 		.map_err(|error| transport_error(operation.deadline(), &error))?;
 
 	let cached = CacheRecord::load(&target.destination, &input.key);
+	let start = input.url.clone();
 	let (mut response, mut conditional) =
-		runtime.block_on(send(operation, &client, &input, cached.as_ref(), &input.url, None))?;
+		runtime.block_on(send(operation, &client, &mut input, cached.as_ref(), &start, None))?;
 	if response.status() == StatusCode::NOT_MODIFIED {
 		if !conditional {
 			return Err(Error::HttpStatus(response.status().as_u16()));
@@ -139,10 +155,10 @@ pub(in crate::fetch::web) fn discover(
 				prefix_bytes: 0,
 				body: HttpBody::Cached(file),
 			};
-			return finish_discovery(operation, &client, &input, runtime, max_link_depth, root, None);
+			return finish_discovery(operation, &client, &mut input, runtime, max_link_depth, root, None);
 		}
 		drop(response);
-		(response, conditional) = runtime.block_on(send(operation, &client, &input, None, &input.url, None))?;
+		(response, conditional) = runtime.block_on(send(operation, &client, &mut input, None, &start, None))?;
 		debug_assert!(!conditional);
 	}
 
@@ -164,7 +180,7 @@ pub(in crate::fetch::web) fn discover(
 		CacheRecord::invalidate(&target.destination);
 	}
 	target.kind = web_kind(root.html);
-	finish_discovery(operation, &client, &input, runtime, max_link_depth, root, cache_staged)
+	finish_discovery(operation, &client, &mut input, runtime, max_link_depth, root, cache_staged)
 }
 
 // region:    --- Support
@@ -227,7 +243,7 @@ fn response_resource(
 fn finish_discovery(
 	operation: &Operation,
 	client: &Client,
-	input: &HttpInput,
+	input: &mut HttpInput,
 	runtime: &Handle,
 	max_link_depth: usize,
 	root: Resource,
@@ -482,14 +498,14 @@ fn scoped_links(html: &[u8], page: &Url, root: &Url, visited: &mut HashSet<Url>)
 async fn send(
 	operation: &Operation,
 	client: &Client,
-	input: &HttpInput,
+	input: &mut HttpInput,
 	cache: Option<&CacheRecord>,
 	start: &Url,
 	scope: Option<&Url>,
 ) -> Result<(Response, bool)> {
 	let mut url = start.clone();
 	for hop in 0..=MAX_REDIRECTS {
-		operation.check_deadline()?;
+		input.throttle.before_request(operation).await?;
 		let mut request = client.get(url.clone()).header(ACCEPT_ENCODING, "identity");
 		if let Some(deadline) = operation.deadline() {
 			request = request.timeout(deadline.checked_duration_since(Instant::now()).ok_or(Error::Timeout)?);

@@ -4,9 +4,11 @@
 
 Discovered links must remain on the starting response's effective origin and within its base directory. Fragments are deduplicated, and links with queries are skipped. HTML inspected for links is limited to 8 MiB; exceeding that limit fails the fetch rather than publishing a partial result. Linked resources returning HTTP 404 or 410 are skipped. A missing starting resource or another crawl failure fails the operation.
 
+The first HTTP request is not delayed. Before each subsequent request in the same fetch, including a redirect hop, a cache retry, or a discovered link, HTTP retrieval waits 100 ms by default. Use [`crate::FetchWebParams::with_throttle_ms`] to set a different delay or pass zero to disable throttling. Negative values are invalid for HTTP retrieval. The wait counts toward the operation timeout.
+
 ## Git retrieval
 
-[`crate::WebStrategy`] controls whether a supported Git URL is retrieved as Git content or treated as an HTTP resource. Git ignores the HTTP link-depth setting and requires the `git` executable on `PATH`.
+[`crate::WebStrategy`] controls whether a supported Git URL is retrieved as Git content or treated as an HTTP resource. Git ignores the HTTP link-depth and throttle settings and requires the `git` executable on `PATH`.
 
 ## Options and results
 

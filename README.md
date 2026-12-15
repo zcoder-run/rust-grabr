@@ -48,6 +48,8 @@ Run fetches on Tokio. HTTP requires runtime I/O and time; configuring an operati
 
 HTTP walks links up to 100 levels from the starting resource by default. This is a depth limit, not a file count. Use `.with_max_link_depth(0)` for single-resource retrieval or `with_max_files` to limit the selected file count. Discovered links must stay on the starting response's effective origin and in its base directory. Fragment variants are deduplicated, and links with queries are skipped. HTML pages inspected for links are limited to 8 MiB; exceeding that limit fails the fetch rather than publishing a partial result.
 
+The first HTTP request in a fetch has no throttle delay. Each later request, including redirects, cache retries, and discovered links, waits 100 ms by default. Use `.with_throttle_ms(250)` to set a different delay or `.with_throttle_ms(0)` to disable it. The delay counts toward the fetch timeout; Git retrieval is unaffected.
+
 Repeated fetches synchronize selected paths. Local edits are preserved and reported as conflicts. Adoption and pruning are opt-in.
 
 Linked resources that return HTTP 404 or 410 are skipped. A missing starting resource or any other crawl failure still fails the fetch.
