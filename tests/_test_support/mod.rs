@@ -29,7 +29,46 @@ pub fn storage_dirs(root: &SPath) -> TestResult<(SPath, SPath)> {
 	Ok((state_dir, cache_dir))
 }
 
+/// Resolves the single HTTP cache record and body, both named by the requested URL digest.
+pub fn http_cache_entry(cache_dir: &SPath) -> TestResult<(SPath, SPath)> {
+	let names = file_names(cache_dir)?;
+	let records = cache_digests(&names, ".json");
+	let bodies = cache_digests(&names, ".body");
+	match (records.as_slice(), bodies.as_slice()) {
+		([record], [body]) if record == body => Ok((
+			cache_dir.join(format!("http-{record}.json")),
+			cache_dir.join(format!("http-{body}.body")),
+		)),
+		_ => Err(format!("Should have one matching HTTP cache record and body under {cache_dir}, found {names:?}").into()),
+	}
+}
+
 // region:    --- Support
+
+fn file_names(dir: &SPath) -> TestResult<Vec<String>> {
+	let mut names = Vec::new();
+	for entry in
+		fs::read_dir(dir.as_std_path()).map_err(|error| format!("Could not read fixture directory {dir}: {error}"))?
+	{
+		let entry = entry?;
+		if entry.file_type()?.is_file() {
+			let name = entry
+				.file_name()
+				.into_string()
+				.map_err(|name| format!("Non UTF-8 file name under {dir}: {name:?}"))?;
+			names.push(name);
+		}
+	}
+	names.sort();
+	Ok(names)
+}
+
+fn cache_digests<'a>(names: &'a [String], suffix: &str) -> Vec<&'a str> {
+	names
+		.iter()
+		.filter_map(|name| name.strip_prefix("http-")?.strip_suffix(suffix))
+		.collect()
+}
 
 fn only_child_dir(parent: &SPath) -> TestResult<SPath> {
 	let mut dirs = Vec::new();

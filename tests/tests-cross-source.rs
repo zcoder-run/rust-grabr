@@ -40,10 +40,12 @@ fn test_cross_source_http_cache_is_disposable_and_redacted() -> Result<()> {
 	let options = FetchOptions::default().with_state_dir(state.clone());
 	let first = fixture.fetch(options.clone())?;
 	let (state_dir, cache_dir) = test_support::storage_dirs(&state)?;
+	let (cache_record, cache_body) = test_support::http_cache_entry(&cache_dir)?;
 
 	// -- Exec
 	let cached = fixture.fetch(options.clone())?;
-	fs::remove_file(cache_dir.join("http-cache-body").as_std_path())?;
+	fs::remove_file(cache_body.as_std_path())
+		.map_err(|error| format!("Could not remove HTTP cache body {cache_body}: {error}"))?;
 	fs::write(fixture.destination.join("item.txt").as_std_path(), b"own")?;
 	let uncached = fixture.fetch(options)?;
 
@@ -53,7 +55,7 @@ fn test_cross_source_http_cache_is_disposable_and_redacted() -> Result<()> {
 	assert_eq!(uncached.stats.conflicts, 1);
 	assert_eq!(fs::read(fixture.destination.join("item.txt").as_std_path())?, b"own");
 	assert!(!first.source.contains("fixture-secret"));
-	for path in [state_dir.join("manifest.json"), cache_dir.join("http-cache.json")] {
+	for path in [state_dir.join("manifest.json"), cache_record] {
 		assert!(!simple_fs::read_to_string(path)?.contains("fixture-secret"));
 	}
 	Ok(())
