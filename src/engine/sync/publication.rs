@@ -16,7 +16,8 @@ use std::io::{self, BufReader, Read, Write};
 use tempfile::Builder;
 
 const JOURNAL: &str = "publication.json";
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
+const LEGACY_VERSION: u32 = 1;
 const TOKEN_LEN: usize = 24;
 
 #[derive(Serialize, Deserialize)]
@@ -47,16 +48,35 @@ enum Change {
 }
 
 /// Resolves pending work before discovery. Recovery never replaces or deletes a target.
-pub(crate) fn recover(operation: &Operation, destination: &Destination, source: &SourceBinding) -> Result<()> {
+pub(crate) fn recover(operation: &Operation, destination: &Destination, source: &SourceBinding) -> Result<Manifest> {
 	operation.check_deadline()?;
-	let mut manifest = Manifest::load(destination, source)?;
-	let Some(intent) = read_intent(destination, source)? else {
-		return Ok(());
+	let Some(intent) = read_intent(destination)? else {
+		return Manifest::load(destination, source);
 	};
+	let allow_missing = intent.version == LEGACY_VERSION
+		&& intent.before.is_none()
+		&& matches!(intent.change, Change::Add | Change::Adopt);
+	let mut manifest = Manifest::load_for_recovery(destination, &intent.source, allow_missing)?;
+	if manifest.reserved_paths().blocks(&intent.path) {
+		return Err(uncertain(destination, &intent.path));
+	}
+	recover_intent(operation, destination, &mut manifest, &intent)?;
+	if &intent.source == source {
+		Ok(manifest)
+	} else {
+		Manifest::load(destination, source)
+	}
+}
 
+fn recover_intent(
+	operation: &Operation,
+	destination: &Destination,
+	manifest: &mut Manifest,
+	intent: &Intent,
+) -> Result<()> {
 	let recorded = baseline(&manifest, &intent.path);
 	if recorded == intent.after.as_ref() {
-		return finish(destination, &intent);
+		return finish(destination, intent);
 	}
 	if recorded != intent.before.as_ref() {
 		return Err(uncertain(destination, &intent.path));
@@ -79,10 +99,10 @@ pub(crate) fn recover(operation: &Operation, destination: &Destination, source: 
 				return Err(uncertain(destination, &intent.path));
 			}
 			sync_parent(&target)?;
-			confirm(destination, &mut manifest, &intent)?;
+			confirm(destination, manifest, intent)?;
 		}
 	}
-	finish(destination, &intent)
+	finish(destination, intent)
 }
 
 /// Applies a complete staged batch after recovery. The caller holds the lease and must run
@@ -96,11 +116,13 @@ pub(crate) fn publish(
 ) -> Result<Vec<FetchedFile>> {
 	operation.check_deadline()?;
 	let original = Manifest::load(destination, source)?;
-	if let Some(intent) = read_intent(destination, source)? {
+	if let Some(intent) = read_intent(destination)? {
 		return Err(uncertain(destination, &intent.path));
 	}
 	let actions = plan(operation, destination, &original, batch)?;
-	destination.validate_targets(actions.iter().map(|entry| entry.path))?;
+	destination.validate_targets(
+		actions.iter().filter(|entry| entry.observed != Observation::ForeignOwned).map(|entry| entry.path),
+	)?;
 	for entry in &actions {
 		operation.check_deadline()?;
 		if matches!(entry.action, Action::Add | Action::Update) {
@@ -124,6 +146,7 @@ pub(crate) fn publish(
 		operation.check_deadline()?;
 		if let Some(intent) = Intent::from_plan(destination, source, entry)? {
 			require_prior(operation, destination, &manifest, &intent)?;
+			manifest.register(destination)?;
 			begin(destination, &intent)?;
 			apply(operation, destination, &manifest, &intent, entry)?;
 			confirm(destination, &mut manifest, &intent)?;
@@ -194,14 +217,14 @@ impl Intent {
 			token,
 		};
 		let journal = destination.checked_state_dir()?.join(JOURNAL);
-		intent.validate(destination, source, &journal)?;
+		intent.validate(destination, &journal)?;
 		if intent.prior_observation() != entry.observed {
 			return Err(Error::InvalidState(journal));
 		}
 		Ok(Some(intent))
 	}
 
-	fn validate(&self, destination: &Destination, source: &SourceBinding, journal: &SPath) -> Result<()> {
+	fn validate(&self, destination: &Destination, journal: &SPath) -> Result<()> {
 		let valid_transition = match (self.change, &self.before, &self.after, &self.token) {
 			(Change::Add, _, Some(_), Some(token)) => valid_token(token),
 			(Change::Update, Some(before), Some(after), Some(token)) => before != after && valid_token(token),
@@ -209,16 +232,13 @@ impl Intent {
 			(Change::Prune | Change::Retire, Some(_), None, None) | (Change::Adopt, None, Some(_), None) => true,
 			_ => false,
 		};
-		if self.version != VERSION
+		if !matches!(self.version, VERSION | LEGACY_VERSION)
 			|| self.destination != destination.identity
 			|| !valid_transition
 			|| self.before.iter().chain(self.after.iter()).any(|file| file.path != self.path)
 			|| validate_target_names([&self.path]).is_err()
 		{
 			return Err(Error::InvalidState(journal.clone()));
-		}
-		if &self.source != source {
-			return Err(Error::SourceMismatch(journal.clone()));
 		}
 		Ok(())
 	}
@@ -247,7 +267,7 @@ fn valid_token(token: &str) -> bool {
 	token.len() == TOKEN_LEN && token.bytes().all(|byte| byte.is_ascii_alphanumeric())
 }
 
-fn read_intent(destination: &Destination, source: &SourceBinding) -> Result<Option<Intent>> {
+fn read_intent(destination: &Destination) -> Result<Option<Intent>> {
 	let path = destination.checked_state_dir()?.join(JOURNAL);
 	match fs::symlink_metadata(path.as_std_path()) {
 		Ok(metadata) if metadata.is_file() && !is_redirect(&metadata) => {}
@@ -258,7 +278,7 @@ fn read_intent(destination: &Destination, source: &SourceBinding) -> Result<Opti
 	let file = File::open(path.as_std_path()).map_err(|error| state_io(&path, error))?;
 	let intent: Intent =
 		serde_json::from_reader(BufReader::new(file)).map_err(|error| state_json_error(&path, error))?;
-	intent.validate(destination, source, &path)?;
+	intent.validate(destination, &path)?;
 	Ok(Some(intent))
 }
 

@@ -1,6 +1,7 @@
 #![doc = include_str!("../../../docs/rustdoc/engine/sync/manifest.md")]
 
 use super::super::destination::{Destination, is_redirect, sync_directory, validate_target_names};
+use super::super::destination::ReservedPaths;
 use super::super::selection::{ContentPath, check_path_collisions};
 use crate::{Error, Result};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -10,18 +11,35 @@ use std::io::{self, BufReader, Write};
 use tempfile::NamedTempFile;
 use url::Url;
 
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
+const LEGACY_VERSION: u32 = 1;
 const FILE_NAME: &str = "manifest.json";
 
 /// Durable ownership, kept separately from disposable retrieval data.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Manifest {
-	version: u32,
 	destination: String,
 	source: SourceBinding,
 	pub(crate) retrieval: RetrievalMetadata,
 	pub(crate) files: Vec<ManagedFile>,
+	other_sources: Vec<SourceState>,
+	registered: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SourceState {
+	binding: SourceBinding,
+	retrieval: RetrievalMetadata,
+	files: Vec<ManagedFile>,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StoredManifest {
+	version: u32,
+	destination: String,
+	sources: Vec<SourceState>,
 }
 
 /// The last verified installed content, independent of retrieval metadata.
@@ -79,26 +97,64 @@ impl Manifest {
 	/// Missing state gives an empty baseline, never ownership of existing files.
 	pub(crate) fn load(destination: &Destination, source: &SourceBinding) -> Result<Self> {
 		let path = destination.checked_state_dir()?.join(FILE_NAME);
-		Ok(read_manifest(&path, destination, source)?.unwrap_or_else(|| Self {
-			version: VERSION,
-			destination: destination.identity.clone(),
-			source: source.clone(),
-			retrieval: RetrievalMetadata::None,
-			files: Vec::new(),
-		}))
+		Ok(Self::for_source(destination, source, read_manifest(&path, destination)?))
+	}
+
+	/// Only a legacy journal for a first addition or adoption can predate all manifest state.
+	pub(crate) fn load_for_recovery(
+		destination: &Destination,
+		source: &SourceBinding,
+		allow_missing: bool,
+	) -> Result<Self> {
+		let path = destination.checked_state_dir()?.join(FILE_NAME);
+		let stored = read_manifest(&path, destination)?;
+		let allow_unregistered = allow_missing && stored.is_none();
+		let manifest = Self::for_source(destination, source, stored);
+		if !manifest.registered && !allow_unregistered {
+			return Err(Error::InvalidState(path));
+		}
+		Ok(manifest)
+	}
+
+	/// Records a new owner before a journal can refer to it.
+	pub(crate) fn register(&mut self, destination: &Destination) -> Result<()> {
+		if !self.registered {
+			self.save(destination)?;
+		}
+		Ok(())
 	}
 
 	/// Validates and sorts the baseline before replacing state. Returns whether it wrote.
 	pub(crate) fn save(&mut self, destination: &Destination) -> Result<bool> {
 		let dir = destination.checked_state_dir()?;
 		let path = dir.join(FILE_NAME);
-		self.validate(&path, destination)?;
-		if read_manifest(&path, destination, &self.source)?.as_ref() == Some(self) {
+		sort_files(&mut self.files);
+		let mut stored = StoredManifest {
+			version: VERSION,
+			destination: self.destination.clone(),
+			sources: self.other_sources.clone(),
+		};
+		stored.sources.push(SourceState {
+			binding: self.source.clone(),
+			retrieval: self.retrieval.clone(),
+			files: self.files.clone(),
+		});
+		stored.validate(&path, destination)?;
+		if read_manifest(&path, destination)?.as_ref() == Some(&stored) {
+			self.registered = true;
 			return Ok(false);
 		}
 
-		write_state(destination, FILE_NAME, self, Destination::checked_state_dir)?;
+		write_state(destination, FILE_NAME, &stored, Destination::checked_state_dir)?;
+		self.registered = true;
 		Ok(true)
+	}
+}
+
+/// Paths owned outside the current source view
+impl Manifest {
+	pub(in crate::engine) fn reserved_paths(&self) -> ReservedPaths<'_> {
+		ReservedPaths::new(self.other_sources.iter().flat_map(|source| source.files.iter().map(|file| &file.path)))
 	}
 }
 
@@ -207,7 +263,7 @@ impl RetrievalMetadata {
 
 // region:    --- Support
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum SourceKind {
 	LocalFile,
@@ -221,32 +277,81 @@ enum SourceKind {
 	S3Object,
 }
 
-/// Structural checks shared by reads and writes
-impl Manifest {
-	fn validate(&mut self, path: &SPath, destination: &Destination) -> Result<()> {
-		if self.version != VERSION || self.destination != destination.identity {
-			return Err(Error::InvalidState(path.clone()));
-		}
-		if let RetrievalMetadata::Git { commit, .. } = &self.retrieval
-			&& (!matches!(
-				self.source.kind,
-				SourceKind::GitRepository | SourceKind::GitTree | SourceKind::GitFile
-			) || !valid_commit(commit))
-		{
-			return Err(Error::InvalidState(path.clone()));
-		}
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum ManifestRecord {
+	Current(StoredManifest),
+	Legacy(LegacyManifest),
+}
 
-		let paths = || self.files.iter().map(|file| &file.path);
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LegacyManifest {
+	version: u32,
+	destination: String,
+	source: SourceBinding,
+	retrieval: RetrievalMetadata,
+	files: Vec<ManagedFile>,
+}
+
+/// Selects one source without discarding the other owners.
+impl Manifest {
+	fn for_source(destination: &Destination, source: &SourceBinding, stored: Option<StoredManifest>) -> Self {
+		let mut other_sources = stored.map_or_else(Vec::new, |stored| stored.sources);
+		let current = other_sources
+			.iter()
+			.position(|entry| &entry.binding == source)
+			.map(|index| other_sources.remove(index));
+		let registered = current.is_some();
+		let (retrieval, files) = current.map_or_else(
+			|| (RetrievalMetadata::None, Vec::new()),
+			|entry| (entry.retrieval, entry.files),
+		);
+		Self {
+			destination: destination.identity.clone(),
+			source: source.clone(),
+			retrieval,
+			files,
+			other_sources,
+			registered,
+		}
+	}
+}
+
+/// Structural checks shared by reads and writes
+impl StoredManifest {
+	fn validate(&mut self, path: &SPath, destination: &Destination) -> Result<()> {
+		if self.destination != destination.identity {
+			return Err(Error::InvalidState(path.clone()));
+		}
+		self.sources.sort_unstable_by_key(|entry| (entry.binding.kind, *entry.binding.digest.as_bytes()));
+		if self.sources.windows(2).any(|pair| pair[0].binding == pair[1].binding) {
+			return Err(Error::InvalidState(path.clone()));
+		}
+		for entry in &mut self.sources {
+			if let RetrievalMetadata::Git { commit, .. } = &entry.retrieval
+				&& (!matches!(
+					entry.binding.kind,
+					SourceKind::GitRepository | SourceKind::GitTree | SourceKind::GitFile
+				) || !valid_commit(commit))
+			{
+				return Err(Error::InvalidState(path.clone()));
+			}
+			sort_files(&mut entry.files);
+		}
+		let paths = || self.sources.iter().flat_map(|source| source.files.iter().map(|file| &file.path));
 		check_path_collisions(paths())
 			.and_then(|()| validate_target_names(paths()))
 			.map_err(|_| Error::InvalidState(path.clone()))?;
-		self.files
-			.sort_unstable_by(|left, right| left.path.as_path().as_str().cmp(right.path.as_path().as_str()));
 		Ok(())
 	}
 }
 
-fn read_manifest(path: &SPath, destination: &Destination, source: &SourceBinding) -> Result<Option<Manifest>> {
+fn sort_files(files: &mut [ManagedFile]) {
+	files.sort_unstable_by(|left, right| left.path.as_path().as_str().cmp(right.path.as_path().as_str()));
+}
+
+fn read_manifest(path: &SPath, destination: &Destination) -> Result<Option<StoredManifest>> {
 	match fs::symlink_metadata(path.as_std_path()) {
 		Ok(meta) if meta.is_file() && !is_redirect(&meta) => {}
 		Ok(_) => return Err(Error::InvalidState(path.clone())),
@@ -254,12 +359,21 @@ fn read_manifest(path: &SPath, destination: &Destination, source: &SourceBinding
 		Err(err) => return Err(state_io(path, err)),
 	}
 	let file = File::open(path.as_std_path()).map_err(|err| state_io(path, err))?;
-	let mut manifest: Manifest =
-		serde_json::from_reader(BufReader::new(file)).map_err(|err| state_json_error(path, err))?;
+	let record = serde_json::from_reader(BufReader::new(file)).map_err(|err| state_json_error(path, err))?;
+	let mut manifest = match record {
+		ManifestRecord::Current(manifest) if manifest.version == VERSION => manifest,
+		ManifestRecord::Legacy(legacy) if legacy.version == LEGACY_VERSION => StoredManifest {
+			version: legacy.version,
+			destination: legacy.destination,
+			sources: vec![SourceState {
+				binding: legacy.source,
+				retrieval: legacy.retrieval,
+				files: legacy.files,
+			}],
+		},
+		_ => return Err(Error::InvalidState(path.clone())),
+	};
 	manifest.validate(path, destination)?;
-	if &manifest.source != source {
-		return Err(Error::SourceMismatch(path.clone()));
-	}
 	Ok(Some(manifest))
 }
 

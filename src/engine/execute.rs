@@ -69,20 +69,21 @@ where
 	let (target, selected, retrieval, unselected_bytes, cache_staged) = blocking(move || {
 		setup.check_deadline()?;
 		let (mut target, source) = prepare(&setup)?;
-		publication::recover(&setup, &target.destination, &target.binding)?;
+		let manifest = publication::recover(&setup, &target.destination, &target.binding)?;
 		let discovery = discover(&setup, &mut target, source)?;
 		let selected = setup.select(Ok(discovery.files))?;
+		let reserved = manifest.reserved_paths();
 		if setup.options.html_to_md == Some(true) {
 			let paths = selected
 				.files()
 				.iter()
 				.map(|(path, _)| setup.output_path(path))
 				.collect::<Result<Vec<_>>>()?;
-			target.destination.validate_targets(paths.iter())?;
+			target.destination.validate_targets(paths.iter().filter(|path| !reserved.blocks(path)))?;
 		} else {
 			target
 				.destination
-				.validate_targets(selected.files().iter().map(|(path, _)| path))?;
+				.validate_targets(selected.files().iter().map(|(path, _)| path).filter(|path| !reserved.blocks(path)))?;
 		}
 		Ok((
 			target,

@@ -12,4 +12,6 @@ Additions use a no-clobber hard link. Updates prepare a sibling file and replace
 
 Recovery can confirm a transition when the manifest and filesystem provide the expected evidence, or clear an intent when the change was not applied. It does not retry a target replacement or deletion. If the evidence is uncertain, recovery stops with an error instead of guessing.
 
+Recovery uses the owner recorded in the journal, even if a different source makes the next fetch. It checks that owner's baseline and rejects transitions that would overlap another owner's paths. New owners are registered before journaling. A legacy journal for an initial addition or adoption can predate the first manifest.
+
 A failure after some transitions are confirmed does not roll those transitions back. Each confirmed file remains part of the durable synchronization state.

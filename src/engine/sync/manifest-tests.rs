@@ -39,8 +39,9 @@ fn test_manifest_load_rejects_invalid_state() -> Result<()> {
 	let source = SourceBinding::http("https://example.test/report")?;
 	let mut valid = Manifest::load(&destination, &source)?;
 	valid.files = vec![managed("docs/report")?, managed("notes")?];
-	let raw = serde_json::to_value(&valid)?;
 	let path = destination.state_dir.join(FILE_NAME);
+	valid.save(&destination)?;
+	let raw: Value = serde_json::from_slice(&fs::read(path.as_std_path())?)?;
 	fs::write(path.as_std_path(), b"{")?;
 	assert!(matches!(
 		Manifest::load(&destination, &source),
@@ -48,8 +49,10 @@ fn test_manifest_load_rejects_invalid_state() -> Result<()> {
 	));
 	let mut missing = raw.clone();
 	missing
+		.pointer_mut("/sources/0")
+		.ok_or("Should have a source entry")?
 		.as_object_mut()
-		.ok_or("Should be a manifest object")?
+		.ok_or("Should be a source object")?
 		.remove("retrieval");
 	let duplicate = format!(
 		"{{\"version\":1,{}",
@@ -63,24 +66,39 @@ fn test_manifest_load_rejects_invalid_state() -> Result<()> {
 
 	// -- Exec & Check
 	for (pointer, replacement) in [
-		("/version", json!(2)),
+		("/version", json!(3)),
 		("/destination", json!("different")),
-		("/source/kind", json!("unknown")),
-		("/source/digest", json!("bad digest")),
-		("/files/0/path", json!("../outside")),
-		("/files/0/path", json!(".GRABR/item")),
-		("/files/0/hash", json!("A".repeat(64))),
-		("/files/0/size", json!(-1)),
-		("/files/1/path", json!("docs/report")),
-		("/files/1/path", json!("docs")),
-		("/files/1/path", json!("DOCS/other")),
-		("/retrieval", json!({"kind": "git", "commit": "not-a-commit"})),
+		("/sources/0/binding/kind", json!("unknown")),
+		("/sources/0/binding/digest", json!("bad digest")),
+		("/sources/0/files/0/path", json!("../outside")),
+		("/sources/0/files/0/path", json!(".GRABR/item")),
+		("/sources/0/files/0/hash", json!("A".repeat(64))),
+		("/sources/0/files/0/size", json!(-1)),
+		("/sources/0/files/1/path", json!("docs/report")),
+		("/sources/0/files/1/path", json!("docs")),
+		("/sources/0/files/1/path", json!("DOCS/other")),
+		("/sources/0/retrieval", json!({"kind": "git", "commit": "not-a-commit"})),
 	] {
 		let mut invalid = raw.clone();
 		*invalid.pointer_mut(pointer).ok_or("Should have a field to replace")? = replacement;
 		assert_invalid(&destination, &source, &path, &invalid)?;
 	}
 	assert_invalid(&destination, &source, &path, &missing)?;
+	let entry = raw.pointer("/sources/0").ok_or("Should have a source entry")?;
+	assert_invalid(
+		&destination,
+		&source,
+		&path,
+		&json!({"version": 2, "destination": destination.identity, "sources": [entry, entry]}),
+	)?;
+	let mut foreign = entry.clone();
+	foreign["binding"] = json!(SourceBinding::http("https://example.test/other")?);
+	assert_invalid(
+		&destination,
+		&source,
+		&path,
+		&json!({"version": 2, "destination": destination.identity, "sources": [entry, foreign]}),
+	)?;
 	Ok(())
 }
 
@@ -175,10 +193,10 @@ fn test_manifest_load_preserves_binding_across_git_revisions() -> Result<()> {
 		SourceBinding::git(repo, GitSelection::File("docs"))?,
 		SourceBinding::git(repo, GitSelection::Repository)?,
 	] {
-		assert!(matches!(
-			Manifest::load(&destination, &other),
-			Err(Error::SourceMismatch(_))
-		));
+		let other = Manifest::load(&destination, &other)?;
+		assert!(other.files.is_empty());
+		assert_eq!(other.retrieval, RetrievalMetadata::None);
+		assert!(other.reserved_paths().blocks(&ContentPath::from_filename("intro.md")?));
 	}
 	assert_eq!(fs::read(path.as_std_path())?, updated);
 	Ok(())
@@ -263,6 +281,42 @@ fn test_manifest_load_rejects_symlink() -> Result<()> {
 	));
 	assert!(matches!(manifest.save(&destination), Err(Error::InvalidState(_))));
 	assert_eq!(fs::read(other.as_std_path())?, b"unrelated");
+	Ok(())
+}
+
+#[test]
+fn test_manifest_save_upgrades_legacy_ownership_and_retrieval() -> Result<()> {
+	// -- Setup & Fixtures
+	let root = fixture_root("test_manifest_save_upgrades_legacy_ownership_and_retrieval")?;
+	let destination = Destination::acquire(&root, &FetchOptions::default(), None)?;
+	let original = SourceBinding::git("https://example.test/repo.git", GitSelection::Repository)?;
+	let other = SourceBinding::http("https://example.test/page")?;
+	let retrieval = RetrievalMetadata::git(Some("main"), &"a".repeat(40))?;
+	let files = vec![managed("original.md")?];
+	let path = destination.state_dir.join(FILE_NAME);
+	let legacy = serde_json::to_vec(&json!({
+		"version": 1,
+		"destination": destination.identity,
+		"source": original,
+		"retrieval": retrieval,
+		"files": files,
+	}))?;
+	fs::write(path.as_std_path(), &legacy)?;
+
+	// -- Exec
+	let mut manifest = Manifest::load(&destination, &other)?;
+	assert_eq!(fs::read(path.as_std_path())?, legacy);
+	assert!(manifest.files.is_empty());
+	manifest.files.push(managed("other.md")?);
+	assert!(manifest.save(&destination)?);
+
+	// -- Check
+	let upgraded: Value = serde_json::from_slice(&fs::read(path.as_std_path())?)?;
+	assert_eq!(upgraded["version"], json!(2));
+	let reopened = Manifest::load(&destination, &original)?;
+	assert_eq!(reopened.files, files);
+	assert_eq!(reopened.retrieval, retrieval);
+	assert_eq!(Manifest::load(&destination, &other)?.files, manifest.files);
 	Ok(())
 }
 

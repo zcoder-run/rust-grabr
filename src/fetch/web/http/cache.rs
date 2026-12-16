@@ -19,7 +19,6 @@ use std::io::{Read, Seek};
 use tempfile::TempDir;
 use url::Url;
 
-const RECORD: &str = "http-cache.json";
 const BODY: &str = "http-cache-body";
 const VERSION: u32 = 2;
 
@@ -68,7 +67,7 @@ impl CacheKey {
 impl CacheRecord {
 	pub(crate) fn load(destination: &Destination, key: &CacheKey) -> Option<Self> {
 		let dir = destination.checked_cache_dir().ok()?;
-		let file = regular_file(&dir.join(RECORD))?;
+		let file = regular_file(&dir.join(key.record_name()))?;
 		if file.metadata().ok()?.len() > 64 * 1024 {
 			return None;
 		}
@@ -97,7 +96,7 @@ impl CacheRecord {
 	pub(crate) fn open_verified(&self, destination: &Destination, operation: &Operation) -> Result<Option<File>> {
 		operation.check_deadline()?;
 		let dir = destination.checked_cache_dir()?;
-		let Some(mut file) = regular_file(&dir.join(BODY)) else {
+		let Some(mut file) = regular_file(&dir.join(self.requested.body_name())) else {
 			return Ok(None);
 		};
 		if file.metadata().map(|meta| meta.len()).ok() != Some(self.size) {
@@ -144,15 +143,15 @@ impl CacheRecord {
 				.map_err(crate::Error::custom_from_err)?
 				.join(BODY);
 			fs::hard_link(payload.path.as_std_path(), temporary.as_std_path())?;
-			fs::rename(temporary.as_std_path(), dir.join(BODY).as_std_path())?;
-			write_state(destination, RECORD, &record, Destination::checked_cache_dir)
+			fs::rename(temporary.as_std_path(), dir.join(record.requested.body_name()).as_std_path())?;
+			write_state(destination, &record.requested.record_name(), &record, Destination::checked_cache_dir)
 		})();
 	}
 
-	pub(crate) fn invalidate(destination: &Destination) {
+	pub(crate) fn invalidate(destination: &Destination, key: &CacheKey) {
 		if let Ok(dir) = destination.checked_cache_dir() {
-			let _ = fs::remove_file(dir.join(RECORD).as_std_path());
-			let _ = fs::remove_file(dir.join(BODY).as_std_path());
+			let _ = fs::remove_file(dir.join(key.record_name()).as_std_path());
+			let _ = fs::remove_file(dir.join(key.body_name()).as_std_path());
 		}
 	}
 }
@@ -183,6 +182,17 @@ impl Validator {
 }
 
 // region:    --- Support
+
+/// Cache filenames derived from the requested URL digest
+impl CacheKey {
+	fn record_name(&self) -> String {
+		format!("http-{}.json", self.0)
+	}
+
+	fn body_name(&self) -> String {
+		format!("http-{}.body", self.0)
+	}
+}
 
 /// Validator syntax and header mapping
 impl Validator {

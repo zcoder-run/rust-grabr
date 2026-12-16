@@ -6,6 +6,8 @@ The planner compares the complete staged selection, the stored ownership baselin
 
 For each path in the union of staged source files and managed baseline files, the planner observes whether the destination is missing, a regular file with a verified size and hash, or incompatible with publication. Excluded paths are not changed, and their existing ownership remains in the projected manifest.
 
+The baseline used for updates, adoption, and pruning belongs to the current source. After transformations, selected output paths are checked against other sources' ownership before inspecting their filesystem entries. Exact names, equivalent case or Unicode spellings, and file-versus-directory overlaps are reported as `OwnedByAnotherSource`, even if the other source's file is missing. Independent paths can still be published.
+
 ## Actions
 
 - `Add` installs selected source content when the destination is missing.

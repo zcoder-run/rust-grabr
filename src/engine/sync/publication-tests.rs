@@ -1,6 +1,7 @@
 use super::*;
 use crate::engine::{Content, SourceFile};
-use crate::{FetchLocalParams, FetchOptions, FileStatus, fetch_local};
+use crate::{ConflictReason, FetchLocalParams, FetchOptions, FileStatus, fetch_local};
+use serde_json::json;
 use std::io::Cursor;
 use std::process::Command;
 use std::sync::Arc;
@@ -282,6 +283,104 @@ fn test_publication_recover_process_child() -> Result<()> {
 	// -- Check
 	assert!(destination.state_dir.join(JOURNAL).is_file());
 	std::process::exit(73);
+}
+
+#[test]
+fn test_publication_publish_isolates_owners_and_reports_reserved_paths() -> Result<()> {
+	// -- Setup & Fixtures
+	let (destination, first) = fixture("test_publication_publish_isolates_owners_and_reports_reserved_paths")?;
+	let second = SourceBinding::http("https://example.test/second")?;
+	let options = FetchOptions::default().with_prune(true).with_adopt_existing(true);
+	let operation = Operation::new(options.clone())?;
+	let initial = stage(
+		&operation,
+		&destination,
+		&[("blocked", b"one"), ("docs/café.md", b"same"), ("missing.md", b"same"), ("old.md", b"old")],
+	)?;
+	publish(&operation, &destination, &first, &initial, RetrievalMetadata::None)?;
+	fs::remove_file(destination.root.join("missing.md").as_std_path())?;
+	let convert = Operation::new(options.with_html_to_md(true))?;
+	let mut incoming = stage(
+		&convert,
+		&destination,
+		&[
+			("blocked/child", b"one"),
+			("DOCS/alias.md", b"one"),
+			("docs/cafe\u{301}.md", b"same"),
+			("docs/café.html", b"<p>same</p>"),
+			("docs/independent.md", b"second"),
+			("missing.md", b"same"),
+		],
+	)?;
+	incoming.transform_html(&convert)?;
+
+	// -- Exec
+	let reports = publish(&convert, &destination, &second, &incoming, RetrievalMetadata::None)?;
+	let ancestor = stage(&operation, &destination, &[("docs", b"one")])?;
+	let ancestor_reports = publish(&operation, &destination, &second, &ancestor, RetrievalMetadata::None)?;
+	let next = stage(
+		&operation,
+		&destination,
+		&[("blocked", b"two"), ("docs/café.md", b"same"), ("missing.md", b"same")],
+	)?;
+	let next_reports = publish(&operation, &destination, &first, &next, RetrievalMetadata::None)?;
+
+	// -- Check
+	assert_eq!(reports.len(), 6);
+	assert_eq!(reports.iter().filter(|file| file.conflict == Some(ConflictReason::OwnedByAnotherSource)).count(), 5);
+	assert_eq!(reports.iter().find(|file| file.status == FileStatus::Added).ok_or("Should add one file")?.path.as_str(), "docs/independent.md");
+	assert!(ancestor_reports.iter().any(|file| {
+		file.path.as_str() == "docs" && file.conflict == Some(ConflictReason::OwnedByAnotherSource)
+	}));
+	assert!(next_reports.iter().any(|file| file.path.as_str() == "old.md" && file.status == FileStatus::Removed));
+	assert_eq!(fs::read(destination.root.join("blocked").as_std_path())?, b"two");
+	assert_eq!(fs::read(destination.root.join("docs/café.md").as_std_path())?, b"same");
+	assert_eq!(fs::read(destination.root.join("missing.md").as_std_path())?, b"same");
+	Ok(())
+}
+
+#[test]
+fn test_publication_recover_legacy_owner_when_another_source_fetches() -> Result<()> {
+	// -- Setup & Fixtures
+	let (destination, first) = fixture("test_publication_recover_legacy_owner_when_another_source_fetches")?;
+	let second = SourceBinding::http("https://example.test/second")?;
+	let operation = Operation::new(FetchOptions::default())?;
+	let initial = stage(&operation, &destination, &[("item", b"old")])?;
+	publish(&operation, &destination, &first, &initial, RetrievalMetadata::None)?;
+	let manifest = Manifest::load(&destination, &first)?;
+	write_state(
+		&destination,
+		"manifest.json",
+		&json!({
+			"version": 1,
+			"destination": destination.identity,
+			"source": first,
+			"retrieval": manifest.retrieval,
+			"files": manifest.files,
+		}),
+		Destination::checked_state_dir,
+	)?;
+	let update = stage(&operation, &destination, &[("item", b"new")])?;
+	let actions = plan(&operation, &destination, &manifest, &update)?;
+	let entry = actions.first().ok_or("Should plan an update")?;
+	let mut intent = Intent::from_plan(&destination, &first, entry)?.ok_or("Should have an intent")?;
+	intent.version = LEGACY_VERSION;
+	begin(&destination, &intent)?;
+	apply(&operation, &destination, &manifest, &intent, entry)?;
+
+	// -- Exec
+	let other = recover(&operation, &destination, &second)?;
+	let batch = stage(&operation, &destination, &[("other", b"second")])?;
+	publish(&operation, &destination, &second, &batch, RetrievalMetadata::None)?;
+
+	// -- Check
+	assert!(other.files.is_empty());
+	let recovered = Manifest::load(&destination, &first)?;
+	assert_eq!(baseline(&recovered, entry.path), intent.after.as_ref());
+	assert_eq!(fs::read(destination.root.join("item").as_std_path())?, b"new");
+	assert_eq!(fs::read(destination.root.join("other").as_std_path())?, b"second");
+	assert!(!destination.state_dir.join(JOURNAL).exists());
+	Ok(())
 }
 
 // region:    --- Test Support

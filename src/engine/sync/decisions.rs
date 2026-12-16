@@ -39,6 +39,7 @@ pub(crate) enum Observation {
 	Missing,
 	Regular(Fingerprint),
 	Incompatible,
+	ForeignOwned,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -65,11 +66,12 @@ pub(crate) fn plan<'a>(
 		operation.check_deadline()?;
 		candidates.entry(baseline.path.as_path().as_str()).or_default().baseline = Some(baseline);
 	}
+	let reserved = manifest.reserved_paths();
 	validate_target_names(
 		candidates
 			.values()
 			.filter_map(Candidate::path)
-			.filter(|path| operation.selection.matches(path)),
+			.filter(|path| operation.selection.matches(path) && !reserved.blocks(path)),
 	)?;
 
 	let mut actions = Vec::new();
@@ -84,7 +86,11 @@ pub(crate) fn plan<'a>(
 			continue;
 		}
 
-		let observed = observe(operation, destination, path)?;
+		let observed = if reserved.blocks(path) {
+			Observation::ForeignOwned
+		} else {
+			observe(operation, destination, path)?
+		};
 		let action = decide(
 			candidate.source.map(Fingerprint::from),
 			candidate.baseline.map(Fingerprint::from),
@@ -205,6 +211,7 @@ fn decide(
 	let current = match observed {
 		Observation::Missing => return if source.is_some() { Action::Add } else { Action::Retire },
 		Observation::Incompatible => return Action::Conflict(IncompatibleDestination),
+		Observation::ForeignOwned => return Action::Conflict(ConflictReason::OwnedByAnotherSource),
 		Observation::Regular(current) => current,
 	};
 

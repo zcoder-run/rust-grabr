@@ -35,6 +35,33 @@ pub(crate) enum TargetKind {
 	Incompatible,
 }
 
+/// Index of paths reserved by other sources, including their directory spellings.
+#[derive(Default)]
+pub(super) struct ReservedPaths<'a> {
+	components: BTreeMap<(&'a str, String), (&'a str, bool)>,
+}
+
+/// Ownership checks independent of current filesystem contents
+impl<'a> ReservedPaths<'a> {
+	pub(super) fn new(paths: impl IntoIterator<Item = &'a ContentPath>) -> Self {
+		let mut components = BTreeMap::new();
+		for path in paths {
+			for (parent, name, leaf) in target_components(path) {
+				components.insert((parent, name_key(name)), (name, leaf));
+			}
+		}
+		Self { components }
+	}
+
+	pub(super) fn blocks(&self, path: &ContentPath) -> bool {
+		target_components(path).any(|(parent, name, leaf)| {
+			self.components
+				.get(&(parent, name_key(name)))
+				.is_some_and(|&(reserved, reserved_leaf)| reserved != name || reserved_leaf || leaf)
+		})
+	}
+}
+
 /// Resolution and storage setup
 impl Destination {
 	pub(crate) fn acquire(requested: &SPath, options: &FetchOptions, local: Option<LocalSource<'_>>) -> Result<Self> {
@@ -234,19 +261,25 @@ fn register_target_components<'a>(
 	components: &mut BTreeMap<(&'a str, String), &'a str>,
 	path: &'a ContentPath,
 ) -> Result<()> {
-	let raw = path.as_path().as_str();
-	let mut offset = 0usize;
-	for name in raw.split('/') {
-		let parent = &raw[..offset.saturating_sub(1)];
+	for (parent, name, _) in target_components(path) {
 		let key = (parent, name_key(name));
 		if let Some(previous) = components.insert(key, name)
 			&& previous != name
 		{
 			return Err(Error::PathCollision(path.as_path().clone()));
 		}
-		offset += name.len() + 1;
 	}
 	Ok(())
+}
+
+fn target_components(path: &ContentPath) -> impl Iterator<Item = (&str, &str, bool)> {
+	let raw = path.as_path().as_str();
+	raw.split('/').scan(0usize, move |offset, name| {
+		let parent = &raw[..offset.saturating_sub(1)];
+		let end = *offset + name.len();
+		*offset = end + 1;
+		Some((parent, name, end == raw.len()))
+	})
 }
 
 fn absolute(path: &SPath) -> Result<SPath> {

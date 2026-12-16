@@ -177,7 +177,7 @@ pub(in crate::fetch::web) fn discover(
 		callback
 	});
 	if cache_staged.is_none() {
-		CacheRecord::invalidate(&target.destination);
+		CacheRecord::invalidate(&target.destination, &input.key);
 	}
 	target.kind = web_kind(root.html);
 	finish_discovery(operation, &client, &mut input, runtime, max_link_depth, root, cache_staged)
@@ -768,6 +768,43 @@ mod tests {
 		server
 			.join()
 			.map_err(|_| "Should finish the HTTP fixture without panicking")??;
+		Ok(())
+	}
+
+	#[tokio::test]
+	async fn test_fetch_web_distinct_urls_preserve_ownership_and_cache() -> Result<()> {
+		// -- Setup & Fixtures
+		let listener = TcpListener::bind("127.0.0.1:0")?;
+		listener.set_nonblocking(true)?;
+		let base = format!("http://{}", listener.local_addr()?);
+		let output = tempfile::tempdir()?;
+		let dest = simple_fs::SPath::from_std_path(output.path())?;
+		let server = thread::spawn(move || {
+			serve_fixture(
+				listener,
+				&[
+					("/a.html", "200 OK", "ETag: \"a-v1\"\r\n", "<p>A</p>"),
+					("/b.html", "200 OK", "", "<p>B</p>"),
+					("/a.html", "304 Not Modified", "ETag: \"a-v1\"\r\n", ""),
+				],
+			)
+		});
+		let a = FetchWebParams::new(format!("{base}/a.html"), dest.clone()).with_max_link_depth(0);
+		let b = FetchWebParams::new(format!("{base}/b.html"), dest.clone()).with_max_link_depth(0);
+
+		// -- Exec
+		let first = fetch_web(a.clone()).await?;
+		let second = fetch_web(b).await?;
+		let repeated = fetch_web(a).await?;
+
+		// -- Check
+		assert_eq!(first.stats.added, 1);
+		assert_eq!(second.stats.added, 1);
+		assert_eq!(repeated.stats.unchanged, 1);
+		assert_eq!(repeated.stats.bytes_transferred, 0);
+		assert_eq!(std::fs::read(dest.join("a.html").as_std_path())?, b"<p>A</p>");
+		assert_eq!(std::fs::read(dest.join("b.html").as_std_path())?, b"<p>B</p>");
+		server.join().map_err(|_| "Should finish the HTTP fixture without panicking")??;
 		Ok(())
 	}
 

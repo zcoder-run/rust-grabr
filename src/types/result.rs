@@ -88,6 +88,9 @@ pub enum ConflictReason {
 
 	/// A directory or other incompatible entry occupies the destination path.
 	IncompatibleDestination,
+
+	/// Another source owns the path or a conflicting name in the destination.
+	OwnedByAnotherSource,
 }
 
 /// The kind of source resource actually retrieved.

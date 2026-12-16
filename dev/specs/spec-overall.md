@@ -77,11 +77,11 @@ erDiagram
 ```
 
 - **Destination**: scopes records to one destination identity within the chosen state root.
-- **Manifest**: `manifest.json` contains version, destination identity, source binding, retrieval metadata, and managed files.
+- **Manifest**: `manifest.json` contains the version, destination identity, and one ownership record per source, with separate retrieval metadata and managed files.
 - **ManagedFile**: records the relative path, last accepted size, and BLAKE3 hash.
 - **Intent**: `publication.json` records one pending path transition, including before and after ownership and, for installation, a temporary name token.
-- **CacheRecord**: `http-cache.json` holds validators, requested and effective URL digests, and the expected name, classification, size, and hash of the body.
-- **Payload**: `http-cache-body` is reusable only after verification; losing it does not change ownership.
+- **CacheRecord**: `http-<requested-url-digest>.json` holds validators, URL digests, and the expected name, classification, size, and hash of the body.
+- **Payload**: `http-<requested-url-digest>.body` is reusable only after verification; losing it does not change ownership.
 
 The default storage root is `.grabr` inside the resolved destination. `states/<identity>/` holds the manifest and publication journal; `.cache/<identity>/` holds staging and reusable HTTP data. The default identity is derived from the destination name. `with_state_dir` overrides the storage root, uses an identity derived from the absolute resolved destination path, and does not migrate ownership between configured roots. Old `.grabr-coordination` records are ignored and left in place. Only the manifest records file ownership. `.grabr` is reserved in published paths.
 
@@ -127,7 +127,7 @@ Recovery does not replay a target replacement or deletion. It can confirm a tran
 | HTTP    | `Auto` uses ordinary HTTP unless Git detection succeeds. `Http` forces HTTP. Safe `Content-Disposition` filenames take precedence over final URL names and fallbacks. Media type or a bounded prefix determines HTML classification.                                          | Streams untransformed response bytes. Redirects are bounded and cannot downgrade HTTPS to HTTP. A conditional hit can reuse a verified cached body; missing or corrupt cache content triggers an unconditional retry.                                  |
 | Git     | `Auto` recognizes supported GitHub and GitLab shapes and explicit `.git` URLs. `Git` requires Git retrieval. The resolver uses advertised refs and checks candidate paths, rejecting ambiguity. Output is relative to the selected tree or uses the selected file's basename. | Reads regular blobs from one pinned commit without checkout, hooks, or submodule initialization. Symlinks and submodules are skipped in tree listings; they are not valid single-file selections. The object database is reused only within one fetch. |
 
-HTTP ownership binds to the normalized **requested** URL, not the redirect target. Git ownership binds to the repository, selection kind, and content root, not the branch, tag, or resolved commit. Local ownership binds to the resolved source path and kind. Remote binding digests do not persist raw URLs; the HTTP result source omits credentials, query, and fragment. A different binding is rejected when applicable durable state exists.
+HTTP ownership binds to the normalized **requested** URL, not the redirect target. Git ownership binds to the repository, selection kind, and content root, not the branch, tag, or resolved commit. Local ownership binds to the resolved source path and kind. Remote binding digests do not persist raw URLs; the HTTP result source omits credentials, query, and fragment. Different bindings can share one destination and state root, but cannot claim the same path or an equivalent or structurally incompatible name. Recovery uses the journal owner, not the source initiating the fetch.
 
 ### HTTP Request Pacing
 
@@ -151,6 +151,8 @@ One request throttle is created per HTTP fetch and checked before every send in 
 ## Design Considerations
 
 - **Ownership is separate from equality.** Unmanaged files are preserved even when identical unless `adopt_existing` is enabled. A managed file that already matches upstream can reconcile its baseline without being rewritten. Differing local edits are conflicts; missing selected files are restored as `Added`.
+
+- **Ownership is source-scoped.** Another source's path is a conflict rather than a reason to fail the entire fetch. Its ownership persists even if the target is missing. The manifest upgrades from version 1 on the next write, preserving its original owner, and older binaries reject version 2.
 
 - **Pruning requires proof of removal.** A previously managed file must still match the current filters and its installed hash, and complete discovery must confirm it is absent upstream. Without `prune`, it is retained. Excluded paths keep their ownership records; a managed upstream removal already missing locally retires without a file result.
 
