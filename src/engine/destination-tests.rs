@@ -251,8 +251,14 @@ fn test_destination_acquire_migrates_hex_sibling_storage() -> Result<()> {
 	assert_eq!(destination.identity, identity);
 	assert_eq!(state, storage.join("states").join(&storage_name));
 	assert_eq!(cache, storage.join(".cache").join(&storage_name));
-	assert_eq!(fs::read(state.join("manifest.json").as_std_path())?.as_slice(), b"saved state");
-	assert_eq!(fs::read(cache.join("http-cache.json").as_std_path())?.as_slice(), b"saved cache");
+	assert_eq!(
+		fs::read(state.join("manifest.json").as_std_path())?.as_slice(),
+		b"saved state"
+	);
+	assert_eq!(
+		fs::read(cache.join("http-cache.json").as_std_path())?.as_slice(),
+		b"saved cache"
+	);
 	assert!(!old_state.exists());
 	assert!(!old_cache.exists());
 	Ok(())
@@ -283,7 +289,7 @@ fn test_destination_acquire_rejects_nonempty_unmarked_storage() -> Result<()> {
 fn fixture_dir(name: &str) -> Result<SPath> {
 	let stamp = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
 	let pid = std::process::id();
-	let path = SPath::new("tests-data/.tmp").join(name).join(format!("{pid}-{stamp}"));
+	let path = SPath::new("tests/.tests-data/.tmp").join(name).join(format!("{pid}-{stamp}"));
 	simple_fs::ensure_dir(&path)?;
 	Ok(path.canonicalize()?)
 }

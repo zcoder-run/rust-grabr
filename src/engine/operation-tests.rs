@@ -306,7 +306,7 @@ fn entry<T>(path: &str, exact_size: Option<u64>, value: T) -> Result<(ContentPat
 fn fixture(name: &str) -> Result<(Runtime, Arc<Destination>)> {
 	let stamp = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
 	let pid = std::process::id();
-	let path = SPath::new("tests-data/.tmp").join(name).join(format!("{pid}-{stamp}"));
+	let path = SPath::new("tests/.tests-data/.tmp").join(name).join(format!("{pid}-{stamp}"));
 	simple_fs::ensure_dir(&path)?;
 	let runtime = RuntimeBuilder::new_current_thread().enable_time().build()?;
 	let destination = Destination::acquire(&path.join("content"), &FetchOptions::default(), None)?;

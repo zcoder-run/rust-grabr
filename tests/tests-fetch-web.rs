@@ -1,7 +1,7 @@
 #[path = "_test_support/mod.rs"]
 mod test_support;
 
-use grabr::{Error, FetchWebParams, FileStatus, ResourceKind, WebStrategy, fetch_web};
+use grabr::{ConflictReason, Error, FetchWebParams, FileStatus, ResourceKind, WebStrategy, fetch_web};
 use simple_fs::{SPath, ensure_dir};
 use std::fs;
 use std::io::{self, BufRead, BufReader, Write};
@@ -141,9 +141,12 @@ fn test_fetch_web_redirects_and_verifies_conditional_reuse() -> Result<()> {
 	fs::write(installed.as_std_path(), b"modified")?;
 	let conflict = runtime.block_on(fetch_web(params.clone()))?;
 	let (state_dir, cache_dir) = test_support::storage_dirs(&state)?;
-	let cache_body = cache_dir.join("http-cache-body");
-	assert_eq!(fs::read(cache_body.as_std_path())?, b"original");
-	fs::write(cache_body.as_std_path(), b"tampered")?;
+	let (cache_record, cache_body) = test_support::http_cache_entry(&cache_dir)?;
+	let body = fs::read(cache_body.as_std_path())
+		.map_err(|error| format!("Could not read HTTP cache body {cache_body}: {error}"))?;
+	assert_eq!(body, b"original");
+	fs::write(cache_body.as_std_path(), b"tampered")
+		.map_err(|error| format!("Could not tamper HTTP cache body {cache_body}: {error}"))?;
 	let fallback = runtime.block_on(fetch_web(params))?;
 	let requests = finish(worker)?;
 
@@ -168,7 +171,7 @@ fn test_fetch_web_redirects_and_verifies_conditional_reuse() -> Result<()> {
 		);
 	}
 	let manifest = simple_fs::read_to_string(state_dir.join("manifest.json"))?;
-	let cache = simple_fs::read_to_string(cache_dir.join("http-cache.json"))?;
+	let cache = simple_fs::read_to_string(cache_record.as_std_path())?;
 	for secret in ["password", "original-secret", "final-secret", "private="] {
 		assert!(!manifest.contains(secret));
 		assert!(!cache.contains(secret));
@@ -248,26 +251,29 @@ fn test_fetch_web_distinguishes_git_strategy_and_bounds_redirects() -> Result<()
 }
 
 #[test]
-fn test_fetch_web_adopts_and_rejects_a_different_requested_url() -> Result<()> {
+fn test_fetch_web_adopts_and_reserves_paths_for_a_different_requested_url() -> Result<()> {
 	// -- Setup & Fixtures
-	let (_temp, runtime, root) = fixture("test_fetch_web_adopts_and_rejects_a_different_requested_url")?;
+	let (_temp, runtime, root) = fixture("test_fetch_web_adopts_and_reserves_paths_for_a_different_requested_url")?;
 	let dest = root.join("content");
 	ensure_dir(&dest)?;
 	fs::write(dest.join("data.txt").as_std_path(), b"same")?;
-	let (addr, worker) = server(vec![reply("Content-Type: text/plain\r\n", b"same"); 2])?;
+	let (addr, worker) = server(vec![reply("Content-Type: text/plain\r\n", b"same"); 3])?;
 	let params = FetchWebParams::new(format!("http://{addr}/data.txt?item=1"), dest.clone());
 
 	// -- Exec
 	let unmanaged = runtime.block_on(fetch_web(params.clone()))?;
 	let adopted = runtime.block_on(fetch_web(params.with_adopt_existing(true)))?;
-	let mismatch = runtime.block_on(fetch_web(
+	let reserved = runtime.block_on(fetch_web(
 		FetchWebParams::new(format!("http://{addr}/data.txt?item=2"), dest.clone()).with_prune(true),
-	));
+	))?;
 
 	// -- Check
 	assert_eq!(unmanaged.files[0].status, FileStatus::Conflict);
 	assert_eq!(adopted.files[0].status, FileStatus::Adopted);
-	assert!(matches!(mismatch, Err(Error::SourceMismatch(_))));
+	assert_eq!(reserved.files.len(), 1);
+	assert_eq!(reserved.files[0].status, FileStatus::Conflict);
+	assert_eq!(reserved.files[0].conflict, Some(ConflictReason::OwnedByAnotherSource));
+	assert_eq!(reserved.stats.removed, 0);
 	assert_eq!(fs::read(dest.join("data.txt").as_std_path())?, b"same");
 	finish(worker)?;
 	Ok(())

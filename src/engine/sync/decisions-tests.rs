@@ -223,7 +223,7 @@ fn test_sync_plan_preserves_excluded_baseline_names() -> Result<()> {
 // region:    --- Test Support
 
 fn fixture(name: &str) -> Result<(TempDir, Arc<Destination>, Manifest)> {
-	let base = SPath::from("tests-data/.tmp").join(name);
+	let base = SPath::from("tests/.tests-data/.tmp").join(name);
 	fs::create_dir_all(base.as_std_path())?;
 	let temp = Builder::new().tempdir_in(base.as_std_path())?;
 	let root = SPath::from_std_path(temp.path())?;

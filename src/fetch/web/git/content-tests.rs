@@ -145,7 +145,7 @@ impl Fixture {
 			Err(Error::GitExecutableUnavailable) => return Ok(None),
 			result => result?,
 		}
-		let base = SPath::from("tests-data/.tmp").join(name);
+		let base = SPath::from("tests/.tests-data/.tmp").join(name);
 		fs::create_dir_all(base.as_std_path())?;
 		let temp = Builder::new().tempdir_in(base.as_std_path())?;
 		let root = SPath::from_std_path(temp.path())?;

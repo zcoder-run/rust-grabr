@@ -295,7 +295,12 @@ fn test_publication_publish_isolates_owners_and_reports_reserved_paths() -> Resu
 	let initial = stage(
 		&operation,
 		&destination,
-		&[("blocked", b"one"), ("docs/café.md", b"same"), ("missing.md", b"same"), ("old.md", b"old")],
+		&[
+			("blocked", b"one"),
+			("docs/café.md", b"same"),
+			("missing.md", b"same"),
+			("old.md", b"old"),
+		],
 	)?;
 	publish(&operation, &destination, &first, &initial, RetrievalMetadata::None)?;
 	fs::remove_file(destination.root.join("missing.md").as_std_path())?;
@@ -327,12 +332,32 @@ fn test_publication_publish_isolates_owners_and_reports_reserved_paths() -> Resu
 
 	// -- Check
 	assert_eq!(reports.len(), 6);
-	assert_eq!(reports.iter().filter(|file| file.conflict == Some(ConflictReason::OwnedByAnotherSource)).count(), 5);
-	assert_eq!(reports.iter().find(|file| file.status == FileStatus::Added).ok_or("Should add one file")?.path.as_str(), "docs/independent.md");
-	assert!(ancestor_reports.iter().any(|file| {
-		file.path.as_str() == "docs" && file.conflict == Some(ConflictReason::OwnedByAnotherSource)
-	}));
-	assert!(next_reports.iter().any(|file| file.path.as_str() == "old.md" && file.status == FileStatus::Removed));
+	assert_eq!(
+		reports
+			.iter()
+			.filter(|file| file.conflict == Some(ConflictReason::OwnedByAnotherSource))
+			.count(),
+		5
+	);
+	assert_eq!(
+		reports
+			.iter()
+			.find(|file| file.status == FileStatus::Added)
+			.ok_or("Should add one file")?
+			.path
+			.as_str(),
+		"docs/independent.md"
+	);
+	assert!(
+		ancestor_reports.iter().any(|file| {
+			file.path.as_str() == "docs" && file.conflict == Some(ConflictReason::OwnedByAnotherSource)
+		})
+	);
+	assert!(
+		next_reports
+			.iter()
+			.any(|file| file.path.as_str() == "old.md" && file.status == FileStatus::Removed)
+	);
 	assert_eq!(fs::read(destination.root.join("blocked").as_std_path())?, b"two");
 	assert_eq!(fs::read(destination.root.join("docs/café.md").as_std_path())?, b"same");
 	assert_eq!(fs::read(destination.root.join("missing.md").as_std_path())?, b"same");
@@ -388,7 +413,7 @@ fn test_publication_recover_legacy_owner_when_another_source_fetches() -> Result
 fn fixture(name: &str) -> Result<(Arc<Destination>, SourceBinding)> {
 	let stamp = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
 	let pid = std::process::id();
-	let parent = SPath::new("tests-data/.tmp").join(name).join(format!("{pid}-{stamp}"));
+	let parent = SPath::new("tests/.tests-data/.tmp").join(name).join(format!("{pid}-{stamp}"));
 	simple_fs::ensure_dir(&parent)?;
 	let parent = parent.canonicalize()?;
 	let destination = Destination::acquire(&parent.join("content"), &FetchOptions::default(), None)?;

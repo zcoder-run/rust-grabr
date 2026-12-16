@@ -325,7 +325,7 @@ fn test_manifest_save_upgrades_legacy_ownership_and_retrieval() -> Result<()> {
 fn fixture_root(name: &str) -> Result<SPath> {
 	let stamp = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
 	let pid = std::process::id();
-	let parent = SPath::new("tests-data/.tmp").join(name).join(format!("{pid}-{stamp}"));
+	let parent = SPath::new("tests/.tests-data/.tmp").join(name).join(format!("{pid}-{stamp}"));
 	simple_fs::ensure_dir(&parent)?;
 	Ok(parent.canonicalize()?.join("content"))
 }

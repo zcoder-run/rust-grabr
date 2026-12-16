@@ -12,7 +12,7 @@ type TestResult<T> = core::result::Result<T, Box<dyn std::error::Error>>;
 
 /// Creates an isolated temporary directory whose lifetime is controlled by the returned guard.
 pub fn temp_dir(name: &str) -> TestResult<(TempDir, SPath)> {
-	let base = SPath::new("tests/.tmp").join(name);
+	let base = SPath::new("tests/.tests-data/.tmp").join(name);
 	ensure_dir(&base)?;
 	let temp = Builder::new().tempdir_in(base.as_std_path())?;
 	let root = SPath::from_std_path(temp.path())?.canonicalize()?;
@@ -39,7 +39,9 @@ pub fn http_cache_entry(cache_dir: &SPath) -> TestResult<(SPath, SPath)> {
 			cache_dir.join(format!("http-{record}.json")),
 			cache_dir.join(format!("http-{body}.body")),
 		)),
-		_ => Err(format!("Should have one matching HTTP cache record and body under {cache_dir}, found {names:?}").into()),
+		_ => Err(
+			format!("Should have one matching HTTP cache record and body under {cache_dir}, found {names:?}").into(),
+		),
 	}
 }
 

@@ -22,7 +22,7 @@ fn test_fetch_local_file_copy_and_source_binding() -> Result<()> {
 	let excluded = runtime.block_on(fetch_local(params.clone().with_include(["*.md"])))?;
 	let first = runtime.block_on(fetch_local(params.clone()))?;
 	let repeat = runtime.block_on(fetch_local(params))?;
-	let mismatch = runtime.block_on(fetch_local(FetchLocalParams::new(other, dest.clone())));
+	let shared = runtime.block_on(fetch_local(FetchLocalParams::new(other, dest.clone())))?;
 	let installed = dest.join("input.txt");
 	fs::write(installed.as_std_path(), b"local")?;
 
@@ -34,7 +34,9 @@ fn test_fetch_local_file_copy_and_source_binding() -> Result<()> {
 	assert_eq!(first.stats.bytes_transferred, 5);
 	assert_eq!(repeat.stats.unchanged, 1);
 	assert_eq!(repeat.stats.bytes_transferred, 5);
-	assert!(matches!(mismatch, Err(Error::SourceMismatch(_))));
+	assert_eq!(statuses(&shared), [("other.txt", FileStatus::Added)]);
+	assert_eq!(fs::read(dest.join("other.txt").as_std_path())?, b"other");
+	assert_eq!(fs::read(installed.as_std_path())?, b"local");
 	assert_eq!(fs::read(source.as_std_path())?, b"first");
 	Ok(())
 }
@@ -233,7 +235,7 @@ fn test_fetch_local_skips_nested_symlinks_and_rejects_explicit_symlinks() -> Res
 fn fixture(name: &str) -> Result<(Runtime, SPath)> {
 	let stamp = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
 	let pid = std::process::id();
-	let path = SPath::new("tests-data/.tmp").join(name).join(format!("{pid}-{stamp}"));
+	let path = SPath::new("tests/tests-data/.tmp").join(name).join(format!("{pid}-{stamp}"));
 	ensure_dir(&path)?;
 	Ok((
 		Builder::new_current_thread().enable_time().build()?,
