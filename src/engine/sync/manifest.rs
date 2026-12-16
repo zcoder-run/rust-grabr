@@ -1,7 +1,7 @@
 #![doc = include_str!("../../../docs/rustdoc/engine/sync/manifest.md")]
 
-use super::super::destination::{Destination, is_redirect, sync_directory, validate_target_names};
 use super::super::destination::ReservedPaths;
+use super::super::destination::{Destination, is_redirect, sync_directory, validate_target_names};
 use super::super::selection::{ContentPath, check_path_collisions};
 use crate::{Error, Result};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -97,7 +97,11 @@ impl Manifest {
 	/// Missing state gives an empty baseline, never ownership of existing files.
 	pub(crate) fn load(destination: &Destination, source: &SourceBinding) -> Result<Self> {
 		let path = destination.checked_state_dir()?.join(FILE_NAME);
-		Ok(Self::for_source(destination, source, read_manifest(&path, destination)?))
+		Ok(Self::for_source(
+			destination,
+			source,
+			read_manifest(&path, destination)?,
+		))
 	}
 
 	/// Only a legacy journal for a first addition or adoption can predate all manifest state.
@@ -154,7 +158,11 @@ impl Manifest {
 /// Paths owned outside the current source view
 impl Manifest {
 	pub(in crate::engine) fn reserved_paths(&self) -> ReservedPaths<'_> {
-		ReservedPaths::new(self.other_sources.iter().flat_map(|source| source.files.iter().map(|file| &file.path)))
+		ReservedPaths::new(
+			self.other_sources
+				.iter()
+				.flat_map(|source| source.files.iter().map(|file| &file.path)),
+		)
 	}
 }
 
@@ -324,7 +332,8 @@ impl StoredManifest {
 		if self.destination != destination.identity {
 			return Err(Error::InvalidState(path.clone()));
 		}
-		self.sources.sort_unstable_by_key(|entry| (entry.binding.kind, *entry.binding.digest.as_bytes()));
+		self.sources
+			.sort_unstable_by_key(|entry| (entry.binding.kind, *entry.binding.digest.as_bytes()));
 		if self.sources.windows(2).any(|pair| pair[0].binding == pair[1].binding) {
 			return Err(Error::InvalidState(path.clone()));
 		}
@@ -339,7 +348,11 @@ impl StoredManifest {
 			}
 			sort_files(&mut entry.files);
 		}
-		let paths = || self.sources.iter().flat_map(|source| source.files.iter().map(|file| &file.path));
+		let paths = || {
+			self.sources
+				.iter()
+				.flat_map(|source| source.files.iter().map(|file| &file.path))
+		};
 		check_path_collisions(paths())
 			.and_then(|()| validate_target_names(paths()))
 			.map_err(|_| Error::InvalidState(path.clone()))?;

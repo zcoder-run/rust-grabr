@@ -100,7 +100,10 @@ mod tests {
 		let mut throttle = RequestThrottle::new(Some(0))?;
 
 		// -- Exec & Check
-		assert!(matches!(RequestThrottle::new(Some(-1)), Err(Error::InvalidConfiguration(_))));
+		assert!(matches!(
+			RequestThrottle::new(Some(-1)),
+			Err(Error::InvalidConfiguration(_))
+		));
 		assert_eq!(RequestThrottle::new(Some(25))?.delay, Duration::from_millis(25));
 		for _ in 0..3 {
 			let mut wait = pin!(throttle.before_request(&operation));

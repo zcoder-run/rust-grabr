@@ -79,11 +79,17 @@ where
 				.iter()
 				.map(|(path, _)| setup.output_path(path))
 				.collect::<Result<Vec<_>>>()?;
-			target.destination.validate_targets(paths.iter().filter(|path| !reserved.blocks(path)))?;
-		} else {
 			target
 				.destination
-				.validate_targets(selected.files().iter().map(|(path, _)| path).filter(|path| !reserved.blocks(path)))?;
+				.validate_targets(paths.iter().filter(|path| !reserved.blocks(path)))?;
+		} else {
+			target.destination.validate_targets(
+				selected
+					.files()
+					.iter()
+					.map(|(path, _)| path)
+					.filter(|path| !reserved.blocks(path)),
+			)?;
 		}
 		Ok((
 			target,

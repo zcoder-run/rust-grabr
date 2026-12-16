@@ -92,7 +92,10 @@ impl Destination {
 			(identity.clone(), identity)
 		} else {
 			let hash = blake3::hash(name.as_bytes());
-			(format!("sibling-{}", hash.to_hex()), format!("sibling-{}", encode_base58(&hash)))
+			(
+				format!("sibling-{}", hash.to_hex()),
+				format!("sibling-{}", encode_base58(&hash)),
+			)
 		};
 		let states = state_root.join("states");
 		let state_dir = states.join(&storage_name);
@@ -232,7 +235,8 @@ fn migrate_storage_name(parent: &SPath, old_name: &str, new_path: &SPath) -> Res
 	let old_path = parent.join(old_name);
 	if metadata(new_path)?.is_none() && metadata(&old_path)?.is_some() {
 		require_directory(&old_path)?;
-		fs::rename(old_path.as_std_path(), new_path.as_std_path()).map_err(|error| filesystem_error(&old_path, error))?;
+		fs::rename(old_path.as_std_path(), new_path.as_std_path())
+			.map_err(|error| filesystem_error(&old_path, error))?;
 		sync_directory(parent).map_err(|error| filesystem_error(parent, error))?;
 	}
 	Ok(())
@@ -405,9 +409,7 @@ fn check_content_location(path: &SPath) -> Result<()> {
 fn check_reserved(path: &SPath) -> Result<()> {
 	if path.as_str().split('/').any(|name| {
 		let key = name_key(name);
-		key == STATE_MARKER
-			|| key.starts_with(PUBLICATION_PREFIX)
-			|| (cfg!(windows) && name.contains('~'))
+		key == STATE_MARKER || key.starts_with(PUBLICATION_PREFIX) || (cfg!(windows) && name.contains('~'))
 	}) {
 		return Err(Error::UnsafePath(path.clone()));
 	}

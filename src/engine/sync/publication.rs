@@ -74,7 +74,7 @@ fn recover_intent(
 	manifest: &mut Manifest,
 	intent: &Intent,
 ) -> Result<()> {
-	let recorded = baseline(&manifest, &intent.path);
+	let recorded = baseline(manifest, &intent.path);
 	if recorded == intent.after.as_ref() {
 		return finish(destination, intent);
 	}
@@ -121,7 +121,10 @@ pub(crate) fn publish(
 	}
 	let actions = plan(operation, destination, &original, batch)?;
 	destination.validate_targets(
-		actions.iter().filter(|entry| entry.observed != Observation::ForeignOwned).map(|entry| entry.path),
+		actions
+			.iter()
+			.filter(|entry| entry.observed != Observation::ForeignOwned)
+			.map(|entry| entry.path),
 	)?;
 	for entry in &actions {
 		operation.check_deadline()?;

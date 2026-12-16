@@ -180,7 +180,15 @@ pub(in crate::fetch::web) fn discover(
 		CacheRecord::invalidate(&target.destination, &input.key);
 	}
 	target.kind = web_kind(root.html);
-	finish_discovery(operation, &client, &mut input, runtime, max_link_depth, root, cache_staged)
+	finish_discovery(
+		operation,
+		&client,
+		&mut input,
+		runtime,
+		max_link_depth,
+		root,
+		cache_staged,
+	)
 }
 
 // region:    --- Support
@@ -804,7 +812,9 @@ mod tests {
 		assert_eq!(repeated.stats.bytes_transferred, 0);
 		assert_eq!(std::fs::read(dest.join("a.html").as_std_path())?, b"<p>A</p>");
 		assert_eq!(std::fs::read(dest.join("b.html").as_std_path())?, b"<p>B</p>");
-		server.join().map_err(|_| "Should finish the HTTP fixture without panicking")??;
+		server
+			.join()
+			.map_err(|_| "Should finish the HTTP fixture without panicking")??;
 		Ok(())
 	}
 

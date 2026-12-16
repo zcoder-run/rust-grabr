@@ -128,8 +128,8 @@ pub(crate) fn filename(
 		&& url_name.as_ref().is_none_or(|path| path.as_path().extension().is_none())
 	{
 		let base = url_name.as_ref().map_or("download", |path| path.as_path().as_str());
-		if let Some(path) = safe_name(&format!("{base}.{extension}"))
-			.or_else(|| safe_name(&format!("download.{extension}")))
+		if let Some(path) =
+			safe_name(&format!("{base}.{extension}")).or_else(|| safe_name(&format!("download.{extension}")))
 		{
 			return Ok(path);
 		}
@@ -243,7 +243,7 @@ fn is_token(value: &str) -> bool {
 }
 
 // endregion: --- Support
- 
+
 // region:    --- Tests
 
 #[cfg(test)]
@@ -302,9 +302,27 @@ mod tests {
 
 		// -- Exec & Check
 		for (url, disposition, html, extension, expected) in [
-			("file.zip", Some("attachment; filename*=UTF-8''server; filename=other"), false, Some("zst"), "server"),
-			("file.zip", Some("attachment; filename*=UTF-8''bad%2Fname; filename=plain"), false, Some("zst"), "plain"),
-			("file.zip", Some("attachment; filename=\"bad/name\""), false, Some("zst"), "file.zip"),
+			(
+				"file.zip",
+				Some("attachment; filename*=UTF-8''server; filename=other"),
+				false,
+				Some("zst"),
+				"server",
+			),
+			(
+				"file.zip",
+				Some("attachment; filename*=UTF-8''bad%2Fname; filename=plain"),
+				false,
+				Some("zst"),
+				"plain",
+			),
+			(
+				"file.zip",
+				Some("attachment; filename=\"bad/name\""),
+				false,
+				Some("zst"),
+				"file.zip",
+			),
 			("json", None, false, Some("zst"), "json.zst"),
 			("report", None, false, Some("gz"), "report.gz"),
 			("raw", None, false, None, "raw"),
@@ -331,10 +349,22 @@ mod tests {
 		let zip = b"PK\x03\x04example body";
 		let routes = [
 			("/start", "302 Found\r\nLocation: /json\r\n", b"".as_slice()),
-			("/json", "200 OK\r\nContent-Type: application/octet-stream\r\n", zstd.as_slice()),
-			("/typed", "200 OK\r\nContent-Type: application/gzip\r\n", gzip.as_slice()),
+			(
+				"/json",
+				"200 OK\r\nContent-Type: application/octet-stream\r\n",
+				zstd.as_slice(),
+			),
+			(
+				"/typed",
+				"200 OK\r\nContent-Type: application/gzip\r\n",
+				gzip.as_slice(),
+			),
 			("/named", "302 Found\r\nLocation: /kept.bin\r\n", b"".as_slice()),
-			("/kept.bin", "200 OK\r\nContent-Type: application/zip\r\n", zip.as_slice()),
+			(
+				"/kept.bin",
+				"200 OK\r\nContent-Type: application/zip\r\n",
+				zip.as_slice(),
+			),
 			("/header", "302 Found\r\nLocation: /other.bin\r\n", b"".as_slice()),
 			(
 				"/other.bin",
@@ -390,8 +420,10 @@ mod tests {
 					break;
 				}
 			}
-			let headers =
-				format!("HTTP/1.1 {status_and_headers}Content-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+			let headers = format!(
+				"HTTP/1.1 {status_and_headers}Content-Length: {}\r\nConnection: close\r\n\r\n",
+				body.len()
+			);
 			stream.write_all(headers.as_bytes()).await?;
 			stream.write_all(body).await?;
 		}

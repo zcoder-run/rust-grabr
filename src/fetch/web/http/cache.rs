@@ -1,12 +1,12 @@
 #![doc = include_str!("../../../../docs/rustdoc/fetch/web/http/cache.md")]
 
 use super::{media_is_html, single_header};
-use crate::{Error, Result};
 use crate::engine::{
 	ContentPath, Destination, Operation, StagedFile, deserialize_path, is_redirect, serialize_path,
 	validate_target_names, write_state,
 };
 use crate::support::hash::hash_reader;
+use crate::{Error, Result};
 use reqwest::RequestBuilder;
 use reqwest::header::{
 	CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_TYPE, ETAG, HeaderMap, HeaderName, HeaderValue, IF_MODIFIED_SINCE,
@@ -143,8 +143,16 @@ impl CacheRecord {
 				.map_err(crate::Error::custom_from_err)?
 				.join(BODY);
 			fs::hard_link(payload.path.as_std_path(), temporary.as_std_path())?;
-			fs::rename(temporary.as_std_path(), dir.join(record.requested.body_name()).as_std_path())?;
-			write_state(destination, &record.requested.record_name(), &record, Destination::checked_cache_dir)
+			fs::rename(
+				temporary.as_std_path(),
+				dir.join(record.requested.body_name()).as_std_path(),
+			)?;
+			write_state(
+				destination,
+				&record.requested.record_name(),
+				&record,
+				Destination::checked_cache_dir,
+			)
 		})();
 	}
 
