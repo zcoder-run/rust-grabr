@@ -30,6 +30,7 @@ debug = false
 [dependencies]
 # -- Async
 tokio = { version = "1", features = ["full"] }
+crossfire = "3.1.12"
 # -- Content Formats
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -51,4 +52,5 @@ bs58 = "0.5"
 unicode-normalization = "0.1"
 # -- Others
 derive_more = { version = "2", features = ["from", "display"] }
+uuid = { version = "1", features = ["v7"] }
 
