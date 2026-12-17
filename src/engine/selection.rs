@@ -191,7 +191,7 @@ fn build_glob_set(builder: &GlobSetBuilder) -> Result<GlobSet> {
 // region:    --- Tests
 
 #[cfg(test)]
-#[path = "selection-tests.rs"]
+#[path = "selection_tests.rs"]
 mod tests;
 
 // endregion: --- Tests

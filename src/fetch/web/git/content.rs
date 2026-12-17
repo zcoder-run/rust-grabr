@@ -153,7 +153,7 @@ fn is_git_metadata(component: &str) -> bool {
 // region:    --- Tests
 
 #[cfg(test)]
-#[path = "content-tests.rs"]
+#[path = "content_tests.rs"]
 mod tests;
 
 // endregion: --- Tests

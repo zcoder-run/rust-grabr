@@ -537,7 +537,7 @@ fn filesystem_error(path: &SPath, source: io::Error) -> Error {
 // region:    --- Tests
 
 #[cfg(test)]
-#[path = "destination-tests.rs"]
+#[path = "destination_tests.rs"]
 mod tests;
 
 // endregion: --- Tests

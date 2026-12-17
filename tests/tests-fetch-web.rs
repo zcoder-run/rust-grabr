@@ -245,8 +245,14 @@ fn test_fetch_web_distinguishes_git_strategy_and_bounds_redirects() -> Result<()
 			if message == "Git repository URLs do not support user information or query parameters"
 	));
 	let http = params.with_strategy(WebStrategy::Http);
-	assert_eq!(runtime.block_on(fetch_web(http.clone(), None))?.kind, ResourceKind::WebFile);
-	assert!(matches!(runtime.block_on(fetch_web(http, None)), Err(Error::HttpRedirect)));
+	assert_eq!(
+		runtime.block_on(fetch_web(http.clone(), None))?.kind,
+		ResourceKind::WebFile
+	);
+	assert!(matches!(
+		runtime.block_on(fetch_web(http, None)),
+		Err(Error::HttpRedirect)
+	));
 	assert_eq!(finish(worker)?.len(), 10);
 	Ok(())
 }

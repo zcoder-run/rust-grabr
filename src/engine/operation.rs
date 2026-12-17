@@ -567,7 +567,7 @@ pub(crate) fn read_error(error: io::Error) -> Error {
 // region:    --- Tests
 
 #[cfg(test)]
-#[path = "operation-tests.rs"]
+#[path = "operation_tests.rs"]
 mod tests;
 
 // endregion: --- Tests

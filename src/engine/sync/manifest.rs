@@ -466,7 +466,7 @@ mod hash_hex {
 // region:    --- Tests
 
 #[cfg(test)]
-#[path = "manifest-tests.rs"]
-mod tests;
+#[path = "manifest_tests.rs"]
+mod manifest_tests;
 
 // endregion: --- Tests

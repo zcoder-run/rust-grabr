@@ -225,7 +225,7 @@ fn test_publication_recover_after_process_exit() -> Result<()> {
 	fs::write(source.join("item").as_std_path(), b"old")?;
 	let runtime = tokio::runtime::Builder::new_current_thread().build()?;
 	let params = FetchLocalParams::new(source.clone(), root.clone());
-	runtime.block_on(fetch_local(params.clone()))?;
+	runtime.block_on(fetch_local(params.clone(), None))?;
 	fs::write(source.join("item").as_std_path(), b"new")?;
 	fs::write(source.join("later").as_std_path(), b"later")?;
 
@@ -243,8 +243,8 @@ fn test_publication_recover_after_process_exit() -> Result<()> {
 	assert_eq!(fs::read(root.join("item").as_std_path())?, b"new");
 	assert!(!root.join("later").exists());
 	fs::write(source.join("item").as_std_path(), b"final")?;
-	let recovered = runtime.block_on(fetch_local(params.clone()))?;
-	let repeated = runtime.block_on(fetch_local(params))?;
+	let recovered = runtime.block_on(fetch_local(params.clone(), None))?;
+	let repeated = runtime.block_on(fetch_local(params, None))?;
 
 	// -- Check
 	assert_eq!(recovered.stats.updated, 1);

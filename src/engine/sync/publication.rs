@@ -527,7 +527,7 @@ fn publication_error(path: &SPath, source: io::Error) -> Error {
 // region:    --- Tests
 
 #[cfg(test)]
-#[path = "publication-tests.rs"]
-mod tests;
+#[path = "publication_tests.rs"]
+mod publication_tests;
 
 // endregion: --- Tests

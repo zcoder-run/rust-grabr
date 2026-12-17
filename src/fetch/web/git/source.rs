@@ -479,7 +479,7 @@ pub(crate) fn is_oid(value: &str) -> bool {
 // region:    --- Tests
 
 #[cfg(test)]
-#[path = "source-tests.rs"]
+#[path = "source_tests.rs"]
 mod tests;
 
 // endregion: --- Tests

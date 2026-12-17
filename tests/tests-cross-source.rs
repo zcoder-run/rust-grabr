@@ -145,9 +145,9 @@ fn test_cross_source_fetch_concurrent_invocation_ids() -> Result<()> {
 	let second = FetchLocalParams::new(fixture.source.clone(), fixture.destination.new_sibling("other"));
 
 	// -- Exec
-	let (first, second) = fixture.runtime.block_on(async {
-		tokio::join!(fetch_local(first, Some(tx.clone())), fetch_local(second, Some(tx)))
-	});
+	let (first, second) = fixture
+		.runtime
+		.block_on(async { tokio::join!(fetch_local(first, Some(tx.clone())), fetch_local(second, Some(tx))) });
 
 	// -- Check
 	assert_eq!(first?.stats.added, 1);

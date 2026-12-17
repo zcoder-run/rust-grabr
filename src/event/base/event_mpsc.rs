@@ -10,10 +10,7 @@ use crossfire::{AsyncRx, MAsyncTx, MTx, Rx, mpsc};
 ///
 /// `capacity` is the number of queued messages and must be greater than zero.
 /// A zero capacity returns [`EventBaseError::InvalidCapacity`].
-pub(crate) fn new_mpsc_bounded<T>(
-	name: &'static str,
-	capacity: usize,
-) -> EventBaseResult<(MpscTx<T>, MpscRx<T>)>
+pub(crate) fn new_mpsc_bounded<T>(name: &'static str, capacity: usize) -> EventBaseResult<(MpscTx<T>, MpscRx<T>)>
 where
 	T: Send + 'static,
 {

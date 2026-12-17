@@ -269,7 +269,7 @@ pub(crate) fn fingerprint(operation: &Operation, path: &SPath) -> Result<Fingerp
 // region:    --- Tests
 
 #[cfg(test)]
-#[path = "decisions-tests.rs"]
-mod tests;
+#[path = "decisions_tests.rs"]
+mod decisions_tests;
 
 // endregion: --- Tests
