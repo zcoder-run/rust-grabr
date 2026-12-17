@@ -3,12 +3,20 @@
 ## Entry points
 
 ```rust
-pub async fn fetch_local(params: FetchLocalParams) -> Result<FetchResult>;
-pub async fn fetch_web(params: FetchWebParams) -> Result<FetchResult>;
-pub async fn fetch_s3(params: FetchS3Params) -> Result<FetchResult>;
+pub async fn fetch_local(params: FetchLocalParams, tx: Option<GrabrTx>) -> Result<FetchResult>;
+pub async fn fetch_web(params: FetchWebParams, tx: Option<GrabrTx>) -> Result<FetchResult>;
+pub async fn fetch_s3(params: FetchS3Params, tx: Option<GrabrTx>) -> Result<FetchResult>;
 ```
 
-`fetch_s3` is reserved and panics when awaited. Run fetch futures on Tokio. HTTP requires runtime I/O and time; a configured timeout also requires Tokio time. Git requires `git` on `PATH`.
+`fetch_s3` is reserved and panics when awaited without emitting events. Run fetch futures on Tokio. HTTP requires runtime I/O and time; a configured timeout also requires Tokio time. Git requires `git` on `PATH`.
+
+## Lifecycle events
+
+Root exports: `Event`, `InvocationId`, `EventError`, `EventResult`, `GrabrTx`, `GrabrRx`, `GrabrSyncTx`, `GrabrSyncRx`, and `new_channel(capacity: usize) -> (GrabrTx, GrabrRx)`. Zero capacity panics. Both endpoints support consuming `into_sync` conversions without changing the queue.
+
+Pass `None` to opt out or `Some(tx.clone())` to share a channel across local, HTTP, and Git fetches. Fetches attempt `FetchStarted` before validation and `FetchCompleted` on `Ok` (including conflicts) or `FetchFailed` on `Err`. `Event::invocation_id()` returns the same opaque UUID v7-backed ID for events from one invocation. Unobserved fetches do not generate an ID.
+
+Fetches use `try_send` and discard the new event if the queue is full. Disconnection does not change the result, and cancellation does not guarantee a terminal event. Drain with `GrabrRx::recv` until `EventError::ChannelClosed`, which means all senders are dropped and the queue is empty, not merely that a fetch finished.
 
 ## Public types
 

@@ -4,7 +4,7 @@ use super::http::{self, HttpBody, HttpInput};
 use crate::engine::Destination;
 use crate::engine::{Content, Operation};
 use crate::engine::{FetchTarget, execute};
-use crate::{Error, FetchResult, FetchWebParams, ResourceKind, Result, WebStrategy};
+use crate::{Error, FetchResult, FetchWebParams, GrabrTx, ResourceKind, Result, WebStrategy};
 use simple_fs::SPath;
 use std::io::Read;
 use tokio::runtime::Handle;
@@ -17,7 +17,7 @@ use url::Url;
 /// Run this future on Tokio with I/O and time enabled. Git retrieval requires `git`
 /// on `PATH`; use [`WebStrategy::Http`] to download a Git provider's web page instead.
 #[doc = include_str!("../../../docs/rustdoc/fetch/web/entry/fetch_web.md")]
-pub async fn fetch_web(params: FetchWebParams) -> Result<FetchResult> {
+pub async fn fetch_web(params: FetchWebParams, tx: Option<GrabrTx>) -> Result<FetchResult> {
 	let FetchWebParams {
 		url,
 		dest_dir,
@@ -29,6 +29,7 @@ pub async fn fetch_web(params: FetchWebParams) -> Result<FetchResult> {
 	let runtime = Handle::current();
 	execute(
 		options,
+		tx,
 		move |operation| prepare(operation, &url, &dest_dir, strategy, throttle_ms),
 		move |operation, target, input| match input {
 			WebInput::Http(input) => http::discover(operation, target, input, &runtime, max_link_depth)

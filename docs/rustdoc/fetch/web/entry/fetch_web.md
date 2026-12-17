@@ -13,3 +13,7 @@ The first HTTP request is not delayed. Before each subsequent request in the sam
 ## Options and results
 
 [`crate::FetchOptions`] provides shared selection, resource limits, timeout, concurrency, and synchronization controls. HTML slimming and HTML-to-Markdown conversion can also be configured there. A successful call returns a [`crate::FetchResult`]; operational failures return [`crate::Error`].
+
+## Lifecycle events
+
+Pass `None` to fetch without events, or `Some(tx)` from [`crate::new_channel`] to observe best-effort lifecycle notifications for HTTP or Git. A full queue or disconnected receiver never changes the fetch result.

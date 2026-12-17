@@ -19,10 +19,10 @@ fn test_fetch_local_file_copy_and_source_binding() -> Result<()> {
 	let params = FetchLocalParams::new(source.clone(), dest.clone());
 
 	// -- Exec
-	let excluded = runtime.block_on(fetch_local(params.clone().with_include(["*.md"])))?;
-	let first = runtime.block_on(fetch_local(params.clone()))?;
-	let repeat = runtime.block_on(fetch_local(params))?;
-	let shared = runtime.block_on(fetch_local(FetchLocalParams::new(other, dest.clone())))?;
+	let excluded = runtime.block_on(fetch_local(params.clone().with_include(["*.md"]), None))?;
+	let first = runtime.block_on(fetch_local(params.clone(), None))?;
+	let repeat = runtime.block_on(fetch_local(params, None))?;
+	let shared = runtime.block_on(fetch_local(FetchLocalParams::new(other, dest.clone()), None))?;
 	let installed = dest.join("input.txt");
 	fs::write(installed.as_std_path(), b"local")?;
 
@@ -52,7 +52,7 @@ fn test_fetch_local_directory_sync_and_prune() -> Result<()> {
 		fs::write(source.join(path).as_std_path(), b"old")?;
 	}
 	let params = FetchLocalParams::new(source.clone(), dest.clone());
-	let initial = runtime.block_on(fetch_local(params.clone()))?;
+	let initial = runtime.block_on(fetch_local(params.clone(), None))?;
 	assert_eq!(initial.stats.added, 5);
 	fs::write(dest.join("edit.md").as_std_path(), b"own")?;
 	fs::write(source.join("nested/update.md").as_std_path(), b"new")?;
@@ -62,8 +62,8 @@ fn test_fetch_local_directory_sync_and_prune() -> Result<()> {
 	fs::remove_file(source.join("skip.txt").as_std_path())?;
 
 	// -- Exec
-	let retained = runtime.block_on(fetch_local(params.clone().with_include(["**/*.md"])))?;
-	let pruned = runtime.block_on(fetch_local(params.with_include(["**/*.md"]).with_prune(true)))?;
+	let retained = runtime.block_on(fetch_local(params.clone().with_include(["**/*.md"]), None))?;
+	let pruned = runtime.block_on(fetch_local(params.with_include(["**/*.md"]).with_prune(true), None))?;
 
 	// -- Check
 	assert_eq!(
@@ -100,14 +100,14 @@ fn test_fetch_local_adoption_and_reconciliation() -> Result<()> {
 	let params = FetchLocalParams::new(source.clone(), dest.clone());
 
 	// -- Exec
-	let conflict = runtime.block_on(fetch_local(params.clone()))?;
-	let adopted = runtime.block_on(fetch_local(params.clone().with_adopt_existing(true)))?;
+	let conflict = runtime.block_on(fetch_local(params.clone(), None))?;
+	let adopted = runtime.block_on(fetch_local(params.clone().with_adopt_existing(true), None))?;
 	for path in [&source, &dest] {
 		fs::write(path.join("guide.md").as_std_path(), b"reconciled")?;
 	}
-	let reconciled = runtime.block_on(fetch_local(params.clone()))?;
+	let reconciled = runtime.block_on(fetch_local(params.clone(), None))?;
 	fs::write(source.join("guide.md").as_std_path(), b"next")?;
-	let updated = runtime.block_on(fetch_local(params))?;
+	let updated = runtime.block_on(fetch_local(params, None))?;
 
 	// -- Check
 	assert_eq!(
@@ -133,7 +133,7 @@ fn test_fetch_local_limits_and_missing_source_do_not_publish() -> Result<()> {
 	let old = source.join("old");
 	fs::write(old.as_std_path(), b"old")?;
 	let params = FetchLocalParams::new(source.clone(), dest.clone()).with_prune(true);
-	runtime.block_on(fetch_local(params.clone()))?;
+	runtime.block_on(fetch_local(params.clone(), None))?;
 	fs::remove_file(old.as_std_path())?;
 	for path in ["a", "z"] {
 		fs::write(source.join(path).as_std_path(), b"new")?;
@@ -141,11 +141,11 @@ fn test_fetch_local_limits_and_missing_source_do_not_publish() -> Result<()> {
 
 	// -- Exec & Check
 	assert!(matches!(
-		runtime.block_on(fetch_local(params.clone().with_max_size(5))),
+		runtime.block_on(fetch_local(params.clone().with_max_size(5), None)),
 		Err(Error::MaxSizeExceeded { limit: 5, actual: 6 }),
 	));
 	assert!(matches!(
-		runtime.block_on(fetch_local(params.clone().with_timeout(Duration::ZERO))),
+		runtime.block_on(fetch_local(params.clone().with_timeout(Duration::ZERO), None)),
 		Err(Error::Timeout),
 	));
 	assert_eq!(fs::read(dest.join("old").as_std_path())?, b"old");
@@ -154,12 +154,12 @@ fn test_fetch_local_limits_and_missing_source_do_not_publish() -> Result<()> {
 	let moved = root.join("moved");
 	fs::rename(source.as_std_path(), moved.as_std_path())?;
 	assert!(matches!(
-		runtime.block_on(fetch_local(params.clone())),
+		runtime.block_on(fetch_local(params.clone(), None)),
 		Err(Error::Filesystem { source, .. }) if source.kind() == io::ErrorKind::NotFound
 	));
 	assert!(dest.join("old").is_file());
 	ensure_dir(&source)?;
-	let empty = runtime.block_on(fetch_local(params))?;
+	let empty = runtime.block_on(fetch_local(params, None))?;
 	assert_eq!(statuses(&empty), [("old", FileStatus::Removed)]);
 	assert_eq!(empty.stats.bytes_transferred, 0);
 	assert!(!dest.join("old").exists());
@@ -181,12 +181,12 @@ fn test_fetch_local_rejects_overlaps_and_file_aliases() -> Result<()> {
 	// -- Exec & Check
 	for path in [root.clone(), source.clone(), source.join("nested")] {
 		assert!(matches!(
-			runtime.block_on(fetch_local(FetchLocalParams::new(source.clone(), path))),
+			runtime.block_on(fetch_local(FetchLocalParams::new(source.clone(), path), None)),
 			Err(Error::SourceDestinationOverlap { .. }),
 		));
 	}
 	assert!(matches!(
-		runtime.block_on(fetch_local(FetchLocalParams::new(file.clone(), dest))),
+		runtime.block_on(fetch_local(FetchLocalParams::new(file.clone(), dest), None)),
 		Err(Error::SourceDestinationOverlap { .. }),
 	));
 	assert_eq!(fs::read(file.as_std_path())?, b"original");
@@ -213,16 +213,16 @@ fn test_fetch_local_skips_nested_symlinks_and_rejects_explicit_symlinks() -> Res
 	// -- Exec & Check
 	for link in [source.join("link"), alias.clone()] {
 		assert!(matches!(
-			runtime.block_on(fetch_local(FetchLocalParams::new(link, dest.clone()))),
+			runtime.block_on(fetch_local(FetchLocalParams::new(link, dest.clone()), None)),
 			Err(Error::UnsafePath(_)),
 		));
 	}
-	let aliased_parent = runtime.block_on(fetch_local(FetchLocalParams::new(
-		alias.join("file"),
-		root.join("single"),
-	)))?;
+	let aliased_parent = runtime.block_on(fetch_local(
+		FetchLocalParams::new(alias.join("file"), root.join("single")),
+		None,
+	))?;
 	assert_eq!(aliased_parent.kind, ResourceKind::LocalFile);
-	let result = runtime.block_on(fetch_local(FetchLocalParams::new(source, dest.clone())))?;
+	let result = runtime.block_on(fetch_local(FetchLocalParams::new(source, dest.clone()), None))?;
 	assert_eq!(result.kind, ResourceKind::LocalDir);
 	assert_eq!(statuses(&result), [("file", FileStatus::Added)]);
 	assert!(!dest.join("link").exists());

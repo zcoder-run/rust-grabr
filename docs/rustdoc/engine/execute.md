@@ -2,6 +2,8 @@
 
 `execute` adapts local, HTTP, and Git sources to one selection, staging, and publication pipeline. Source-specific code supplies preparation, discovery, and content-opening functions.
 
+When given an event sender, `execute` attempts a start notification before option validation and a terminal notification after the pipeline returns. The two events share an invocation ID. Delivery is nonblocking and never changes the returned result.
+
 ## Pipeline
 
 - Preparation resolves the source and destination and returns a `FetchTarget`.

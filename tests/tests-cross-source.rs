@@ -2,10 +2,11 @@
 mod test_support;
 
 use grabr::{
-	ConflictReason, Error, FetchLocalParams, FetchOptions, FetchResult, FetchWebParams, FileStatus, ResourceKind,
-	WebStrategy, fetch_local, fetch_web,
+	ConflictReason, Error, Event, EventError, FetchLocalParams, FetchOptions, FetchResult, FetchWebParams, FileStatus,
+	GrabrRx, GrabrTx, ResourceKind, WebStrategy, fetch_local, fetch_web, new_channel,
 };
 use simple_fs::SPath;
+use std::collections::HashSet;
 use std::fs;
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -75,10 +76,12 @@ fn test_cross_source_web_strategy_override() -> Result<()> {
 	// -- Exec
 	let page = fixture.runtime.block_on(fetch_web(
 		FetchWebParams::new(url, http).with_strategy(WebStrategy::Http),
+		None,
 	))?;
-	let repository = fixture
-		.runtime
-		.block_on(fetch_web(FetchWebParams::new(url, git).with_strategy(WebStrategy::Git)))?;
+	let repository = fixture.runtime.block_on(fetch_web(
+		FetchWebParams::new(url, git).with_strategy(WebStrategy::Git),
+		None,
+	))?;
 
 	// -- Check
 	assert_eq!(page.kind, ResourceKind::WebFile);
@@ -95,7 +98,118 @@ fn test_cross_source_web_strategy_override() -> Result<()> {
 	Ok(())
 }
 
+#[test]
+fn test_cross_source_fetch_lifecycle() -> Result<()> {
+	// -- Exec & Check
+	for kind in [ResourceKind::LocalDir, ResourceKind::WebFile, ResourceKind::GitRepo] {
+		let Some(fixture) = Fixture::create(kind)? else {
+			continue;
+		};
+		fixture.set_source(Some(("item.txt", b"original")))?;
+		let (tx, rx) = new_channel(2);
+		let options = FetchOptions::default();
+
+		let first = fixture.fetch_with_events(options.clone(), Some(tx.clone()))?;
+		assert_eq!(first.stats.added, 1);
+		let first_id = check_lifecycle_pair(&rx, true)?;
+		assert!(rx.try_recv()?.is_none());
+
+		let installed = fixture.destination.join("item.txt");
+		fs::write(installed.as_std_path(), b"local edit")?;
+		fixture.set_source(Some(("item.txt", b"upstream edit")))?;
+		let conflict = fixture.fetch_with_events(options.clone(), Some(tx.clone()))?;
+		assert!(conflict.has_conflicts());
+		let conflict_id = check_lifecycle_pair(&rx, true)?;
+
+		let limited = fixture.fetch_with_events(options.clone().with_max_files(0), Some(tx.clone()));
+		assert!(matches!(limited, Err(Error::MaxFilesExceeded { limit: 0, actual: 1 })));
+		let limited_id = check_lifecycle_pair(&rx, false)?;
+
+		let invalid = fixture.fetch_with_events(options.with_concurrency(0), Some(tx));
+		assert!(matches!(invalid, Err(Error::InvalidConfiguration(_))));
+		let invalid_id = check_lifecycle_pair(&rx, false)?;
+		assert_eq!(HashSet::from([first_id, conflict_id, limited_id, invalid_id]).len(), 4);
+		assert!(matches!(rx.try_recv(), Err(EventError::ChannelClosed)));
+		assert_eq!(fs::read(installed.as_std_path())?, b"local edit");
+	}
+	Ok(())
+}
+
+#[test]
+fn test_cross_source_fetch_concurrent_invocation_ids() -> Result<()> {
+	// -- Setup & Fixtures
+	let fixture = Fixture::create(ResourceKind::LocalDir)?.ok_or("Should have a local fixture")?;
+	fixture.set_source(Some(("item.txt", b"content")))?;
+	let (tx, rx) = new_channel(4);
+	let first = FetchLocalParams::new(fixture.source.clone(), fixture.destination.clone());
+	let second = FetchLocalParams::new(fixture.source.clone(), fixture.destination.new_sibling("other"));
+
+	// -- Exec
+	let (first, second) = fixture.runtime.block_on(async {
+		tokio::join!(fetch_local(first, Some(tx.clone())), fetch_local(second, Some(tx)))
+	});
+
+	// -- Check
+	assert_eq!(first?.stats.added, 1);
+	assert_eq!(second?.stats.added, 1);
+	let mut started = HashSet::new();
+	let mut completed = HashSet::new();
+	for _ in 0..4 {
+		let event = rx.try_recv()?.ok_or("Should have a buffered lifecycle event")?;
+		let id = event.invocation_id();
+		match event {
+			Event::FetchStarted { .. } => assert!(started.insert(id)),
+			Event::FetchCompleted { .. } => {
+				assert!(started.contains(&id));
+				assert!(completed.insert(id));
+			}
+			unexpected => return Err(format!("Unexpected lifecycle event: {unexpected:?}").into()),
+		}
+	}
+	assert_eq!(started.len(), 2);
+	assert_eq!(started, completed);
+	assert!(matches!(rx.try_recv(), Err(EventError::ChannelClosed)));
+	Ok(())
+}
+
+#[test]
+fn test_cross_source_fetch_lifecycle_delivery_is_best_effort() -> Result<()> {
+	// -- Setup & Fixtures
+	let fixture = Fixture::create(ResourceKind::LocalDir)?.ok_or("Should have a local fixture")?;
+	let (tx, rx) = new_channel(1);
+	let options = FetchOptions::default();
+	fixture.set_source(Some(("item.txt", b"original")))?;
+
+	// -- Exec & Check
+	let saturated = fixture.fetch_with_events(options.clone(), Some(tx.clone()))?;
+	assert_eq!(saturated.stats.added, 1);
+	let installed = fixture.destination.join("item.txt");
+	assert_eq!(fs::read(installed.as_std_path())?, b"original");
+	assert!(matches!(rx.try_recv()?, Some(Event::FetchStarted { .. })));
+	assert!(rx.try_recv()?.is_none());
+
+	drop(rx);
+	fixture.set_source(Some(("item.txt", b"updated")))?;
+	let disconnected = fixture.fetch_with_events(options.clone(), Some(tx))?;
+	assert_eq!(disconnected.stats.updated, 1);
+	assert_eq!(fs::read(installed.as_std_path())?, b"updated");
+	assert_eq!(fixture.fetch(options)?.stats.unchanged, 1);
+	Ok(())
+}
+
 // region:    --- Test Support
+
+fn check_lifecycle_pair(rx: &GrabrRx, succeeded: bool) -> Result<grabr::InvocationId> {
+	let started = rx.try_recv()?.ok_or("Should receive a started event")?;
+	let terminal = rx.try_recv()?.ok_or("Should receive a terminal event")?;
+	assert!(matches!(started, Event::FetchStarted { .. }));
+	assert!(matches!(
+		(succeeded, &terminal),
+		(true, Event::FetchCompleted { .. }) | (false, Event::FetchFailed { .. })
+	));
+	assert_eq!(started.invocation_id(), terminal.invocation_id());
+	Ok(started.invocation_id())
+}
 
 fn check_contract(fixture: &Fixture) -> Result<()> {
 	// -- Setup & Fixtures
@@ -293,13 +407,19 @@ impl Fixture {
 	}
 
 	fn fetch(&self, options: FetchOptions) -> grabr::Result<FetchResult> {
+		self.fetch_with_events(options, None)
+	}
+
+	fn fetch_with_events(&self, options: FetchOptions, tx: Option<GrabrTx>) -> grabr::Result<FetchResult> {
 		if let Some(url) = &self.url {
 			self.runtime.block_on(fetch_web(
 				FetchWebParams::new(url.as_str(), self.destination.clone()).with_options(options),
+				tx,
 			))
 		} else {
 			self.runtime.block_on(fetch_local(
 				FetchLocalParams::new(self.source.clone(), self.destination.clone()).with_options(options),
+				tx,
 			))
 		}
 	}

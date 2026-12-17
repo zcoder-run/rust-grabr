@@ -10,7 +10,7 @@ const OUT_DIR: &str = "examples/.out/c02-web-disp/";
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
 	ensure_dir(OUT_DIR)?;
 
-	let page = fetch_web(FetchWebParams::new(WEB_SITE, OUT_DIR).with_html_to_md(true)).await?;
+	let page = fetch_web(FetchWebParams::new(WEB_SITE, OUT_DIR).with_html_to_md(true), None).await?;
 
 	println!("HTTP changes made: {}", page.has_changes());
 	Ok(())

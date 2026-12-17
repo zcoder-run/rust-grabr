@@ -10,11 +10,25 @@ local changes.
 - [`fetch_web`] retrieves an HTTP(S) resource, follows eligible HTML links, or
   retrieves a supported Git repository, tree, or file.
 - [`fetch_s3`] is reserved for future S3 retrieval and panics when awaited;
-  it does not currently perform a fetch.
+  it does not currently perform a fetch or emit events.
 
 The fetch configuration types are [`FetchLocalParams`], [`FetchWebParams`],
 [`FetchS3Params`], and the shared [`FetchOptions`]. Web retrieval behavior can
 be selected with [`WebStrategy`].
+
+## Lifecycle events
+
+Each fetch takes an optional [`GrabrTx`] as its second argument. Pass `None` to
+opt out or use [`new_channel`] to create a bounded channel. Pass `Some(tx.clone())`
+to share one channel across fetches. Local and web retrieval attempt [`Event::FetchStarted`]
+before validation and one terminal event for a returned result: [`Event::FetchCompleted`]
+for success, including conflicts, or [`Event::FetchFailed`] for an error. Use
+[`Event::invocation_id`] to correlate notifications from the same fetch.
+
+Events are best effort. A full queue drops the new event; a disconnected receiver
+does not change the fetch result. Cancelling a fetch does not guarantee a terminal
+event. [`GrabrRx::recv`] reports [`EventError::ChannelClosed`] only after all
+senders are dropped and the queue is drained, not when an individual fetch ends.
 
 ## Synchronization
 

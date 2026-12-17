@@ -89,10 +89,10 @@ fn test_fetch_web_classifies_and_preserves_payloads() -> Result<()> {
 	for (index, &(path, headers, bytes, kind, name)) in cases.iter().enumerate() {
 		let dest = root.join(index.to_string());
 		let (addr, worker) = server(vec![reply(headers, bytes)])?;
-		let result = runtime.block_on(fetch_web(FetchWebParams::new(
-			format!("http://{addr}{path}"),
-			dest.clone(),
-		)))?;
+		let result = runtime.block_on(fetch_web(
+			FetchWebParams::new(format!("http://{addr}{path}"), dest.clone()),
+			None,
+		))?;
 		let requests = finish(worker)?;
 		assert_eq!(requests.len(), 1);
 		assert_eq!(result.kind, kind, "{path}");
@@ -134,12 +134,12 @@ fn test_fetch_web_redirects_and_verifies_conditional_reuse() -> Result<()> {
 	let installed = dest.join("artifact.txt");
 
 	// -- Exec
-	let first = runtime.block_on(fetch_web(params.clone()))?;
-	let unchanged = runtime.block_on(fetch_web(params.clone()))?;
+	let first = runtime.block_on(fetch_web(params.clone(), None))?;
+	let unchanged = runtime.block_on(fetch_web(params.clone(), None))?;
 	fs::remove_file(installed.as_std_path())?;
-	let restored = runtime.block_on(fetch_web(params.clone()))?;
+	let restored = runtime.block_on(fetch_web(params.clone(), None))?;
 	fs::write(installed.as_std_path(), b"modified")?;
-	let conflict = runtime.block_on(fetch_web(params.clone()))?;
+	let conflict = runtime.block_on(fetch_web(params.clone(), None))?;
 	let (state_dir, cache_dir) = test_support::storage_dirs(&state)?;
 	let (cache_record, cache_body) = test_support::http_cache_entry(&cache_dir)?;
 	let body = fs::read(cache_body.as_std_path())
@@ -147,7 +147,7 @@ fn test_fetch_web_redirects_and_verifies_conditional_reuse() -> Result<()> {
 	assert_eq!(body, b"original");
 	fs::write(cache_body.as_std_path(), b"tampered")
 		.map_err(|error| format!("Could not tamper HTTP cache body {cache_body}: {error}"))?;
-	let fallback = runtime.block_on(fetch_web(params))?;
+	let fallback = runtime.block_on(fetch_web(params, None))?;
 	let requests = finish(worker)?;
 
 	// -- Check
@@ -194,28 +194,29 @@ fn test_fetch_web_enforces_limits_and_preserves_content_on_failure() -> Result<(
 		reply("Content-Type: text/plain\r\n", b"excluded"),
 	])?;
 	let params = FetchWebParams::new(format!("http://{addr}/file.txt?token=secret"), dest.clone()).with_prune(true);
-	let first = runtime.block_on(fetch_web(params.clone()))?;
+	let first = runtime.block_on(fetch_web(params.clone(), None))?;
 
 	// -- Exec & Check
 	assert_eq!(first.stats.added, 1);
 	for _ in 0..2 {
-		let result = runtime.block_on(fetch_web(params.clone().with_max_size(2)));
+		let result = runtime.block_on(fetch_web(params.clone().with_max_size(2), None));
 		assert!(matches!(result, Err(Error::MaxSizeExceeded { .. })));
 	}
 	assert!(matches!(
-		runtime.block_on(fetch_web(params.clone())),
+		runtime.block_on(fetch_web(params.clone(), None)),
 		Err(Error::HttpTransport { .. })
 	));
 	assert!(matches!(
-		runtime.block_on(fetch_web(params.clone())),
+		runtime.block_on(fetch_web(params.clone(), None)),
 		Err(Error::HttpStatus(404))
 	));
 	assert!(matches!(
-		runtime.block_on(fetch_web(params.clone())),
+		runtime.block_on(fetch_web(params.clone(), None)),
 		Err(Error::InvalidHttpResponse)
 	));
 	let filtered = runtime.block_on(fetch_web(
 		params.with_exclude(["*.txt"]).with_max_files(0).with_max_size(0),
+		None,
 	))?;
 	assert!(filtered.files.is_empty());
 	assert_eq!(filtered.stats.bytes_transferred, 0);
@@ -239,13 +240,13 @@ fn test_fetch_web_distinguishes_git_strategy_and_bounds_redirects() -> Result<()
 
 	// -- Exec & Check
 	assert!(matches!(
-		runtime.block_on(fetch_web(auto)),
+		runtime.block_on(fetch_web(auto, None)),
 		Err(Error::InvalidConfiguration(message))
 			if message == "Git repository URLs do not support user information or query parameters"
 	));
 	let http = params.with_strategy(WebStrategy::Http);
-	assert_eq!(runtime.block_on(fetch_web(http.clone()))?.kind, ResourceKind::WebFile);
-	assert!(matches!(runtime.block_on(fetch_web(http)), Err(Error::HttpRedirect)));
+	assert_eq!(runtime.block_on(fetch_web(http.clone(), None))?.kind, ResourceKind::WebFile);
+	assert!(matches!(runtime.block_on(fetch_web(http, None)), Err(Error::HttpRedirect)));
 	assert_eq!(finish(worker)?.len(), 10);
 	Ok(())
 }
@@ -261,10 +262,11 @@ fn test_fetch_web_adopts_and_reserves_paths_for_a_different_requested_url() -> R
 	let params = FetchWebParams::new(format!("http://{addr}/data.txt?item=1"), dest.clone());
 
 	// -- Exec
-	let unmanaged = runtime.block_on(fetch_web(params.clone()))?;
-	let adopted = runtime.block_on(fetch_web(params.with_adopt_existing(true)))?;
+	let unmanaged = runtime.block_on(fetch_web(params.clone(), None))?;
+	let adopted = runtime.block_on(fetch_web(params.with_adopt_existing(true), None))?;
 	let reserved = runtime.block_on(fetch_web(
 		FetchWebParams::new(format!("http://{addr}/data.txt?item=2"), dest.clone()).with_prune(true),
+		None,
 	))?;
 
 	// -- Check
@@ -299,6 +301,7 @@ fn test_fetch_web_deadline_interrupts_a_stalled_body() -> Result<()> {
 	// -- Exec
 	let result = runtime.block_on(fetch_web(
 		FetchWebParams::new(format!("http://{addr}/file"), dest.clone()).with_timeout(Duration::from_millis(750)),
+		None,
 	));
 	drop(release);
 

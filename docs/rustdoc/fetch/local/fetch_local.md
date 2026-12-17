@@ -9,3 +9,7 @@ An explicitly requested symbolic link is rejected. Symbolic links encountered wh
 The shared [`crate::FetchOptions`] controls selection, limits, timeout, concurrency, and synchronization behavior. A successful call returns a [`crate::FetchResult`] containing per-path outcomes and aggregate statistics. Destination conflicts are reported in the result; operational failures return [`crate::Error`].
 
 If a timeout is configured, run the future on Tokio with time enabled.
+
+## Lifecycle events
+
+Pass `None` to fetch without events, or `Some(tx)` from [`crate::new_channel`] to observe best-effort lifecycle notifications. A full queue or disconnected receiver never changes the fetch result.

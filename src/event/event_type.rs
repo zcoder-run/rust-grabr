@@ -6,7 +6,6 @@
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct InvocationId(uuid::Uuid);
 
-#[cfg(test)]
 impl InvocationId {
 	/// Generates a fresh invocation identifier backed by a v7 UUID.
 	pub(crate) fn new() -> Self {

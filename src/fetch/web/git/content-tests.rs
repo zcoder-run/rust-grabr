@@ -210,6 +210,7 @@ impl Fixture {
 		let objects = Arc::clone(&self.repository);
 		Ok(self.runtime.block_on(execute(
 			options,
+			None,
 			move |operation| {
 				let git = ResolvedGit {
 					workspace: objects,

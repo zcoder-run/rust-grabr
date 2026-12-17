@@ -12,16 +12,16 @@ Use `fetch_web` for an HTTP resource or a supported Git URL. The example explici
 use grabr::{fetch_local, fetch_web, FetchLocalParams, FetchWebParams, WebStrategy};
 
 async fn mirror_docs() -> grabr::Result<()> {
-    let result = fetch_local(FetchLocalParams::new("./docs", "./vendor/docs")).await?;
+    let result = fetch_local(FetchLocalParams::new("./docs", "./vendor/docs"), None).await?;
     println!("Changes made: {}", result.has_changes());
     Ok(())
 }
 
 async fn fetch_web_examples() -> grabr::Result<()> {
-    let page = fetch_web(FetchWebParams::new(
-        "https://example.com/guide.html",
-        "./vendor/guide",
-    ))
+    let page = fetch_web(
+        FetchWebParams::new("https://example.com/guide.html", "./vendor/guide"),
+        None,
+    )
     .await?;
     let git_tree = fetch_web(
         FetchWebParams::new(
@@ -29,6 +29,7 @@ async fn fetch_web_examples() -> grabr::Result<()> {
             "./vendor/book-src",
         )
         .with_strategy(WebStrategy::Git),
+        None,
     )
     .await?;
 
@@ -38,11 +39,39 @@ async fn fetch_web_examples() -> grabr::Result<()> {
 }
 ```
 
+## Lifecycle events
+
+Pass `None` as the second argument to fetch without observing events. To observe local, HTTP, or Git fetches, create a bounded channel with `grabr::new_channel(capacity)` and pass `Some(tx)` or `Some(tx.clone())`. The returned result is authoritative: a full queue drops the new event, and a dropped receiver does not affect retrieval or publication.
+
+```rust
+use grabr::{EventError, FetchLocalParams, fetch_local, new_channel};
+
+async fn mirror_with_events() -> Result<(), Box<dyn std::error::Error>> {
+    let (tx, mut rx) = new_channel(4);
+    let first = fetch_local(FetchLocalParams::new("./docs", "./vendor/docs"), Some(tx.clone())).await;
+    let second = fetch_local(FetchLocalParams::new("./assets", "./vendor/assets"), Some(tx)).await;
+
+    loop {
+        match rx.recv().await {
+            Ok(event) => println!("{event:?}"),
+            Err(EventError::ChannelClosed) => break,
+            Err(error) => return Err(error.into()),
+        }
+    }
+
+    first?;
+    second?;
+    Ok(())
+}
+```
+
+Use `Event::invocation_id()` to correlate notifications. `FetchStarted` precedes validation. `FetchCompleted` means the fetch returned `Ok`, even if the result reports conflicts; `FetchFailed` means it returned `Err`. Cancelling the future does not guarantee a terminal event. A fetch ending does not close the channel: `recv` reports `ChannelClosed` only after all senders are dropped and queued events are drained.
+
 ## Sources
 
 - `fetch_local` copies a local file or directory.
 - `fetch_web` retrieves an HTTP(S) resource and walks in-scope links from HTML, or retrieves a supported Git repository, tree, or file.
-- `fetch_s3` is reserved but unimplemented, and panics when awaited.
+- `fetch_s3` is reserved but unimplemented, and panics when awaited without emitting events.
 
 Run fetches on Tokio. HTTP requires runtime I/O and time; configuring an operation timeout also requires Tokio time. Git retrieval requires the `git` executable on `PATH`.
 

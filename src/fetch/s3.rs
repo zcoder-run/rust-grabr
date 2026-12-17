@@ -1,10 +1,12 @@
-use crate::{FetchResult, FetchS3Params, Result};
+use crate::{FetchResult, FetchS3Params, GrabrTx, Result};
 
 /// Reserved entry point for S3 retrieval.
+///
+/// The optional event sender is unused. This function emits no events.
 ///
 /// # Panics
 ///
 /// Panics when awaited. S3 retrieval is not implemented.
-pub async fn fetch_s3(_params: FetchS3Params) -> Result<FetchResult> {
+pub async fn fetch_s3(_params: FetchS3Params, _tx: Option<GrabrTx>) -> Result<FetchResult> {
 	todo!("S3 retrieval is not implemented")
 }

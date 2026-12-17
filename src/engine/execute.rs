@@ -5,7 +5,7 @@ use super::operation::{Content, Operation, SourceFile, StagedBatch};
 use super::selection::ContentPath;
 use super::sync::publication;
 use super::sync::{RetrievalMetadata, SourceBinding};
-use crate::{Error, FetchOptions, FetchResult, ResourceKind, Result};
+use crate::{Error, Event, FetchOptions, FetchResult, GrabrTx, InvocationId, ResourceKind, Result};
 use std::io::Read;
 use std::sync::Arc;
 
@@ -54,6 +54,35 @@ impl<T> Discovery<T> {
 
 /// Runs the shared synchronization pipeline for a blocking discovery and reader adapter.
 pub(crate) async fn execute<S, T, R>(
+	options: FetchOptions,
+	tx: Option<GrabrTx>,
+	prepare: impl FnOnce(&Operation) -> Result<(FetchTarget, S)> + Send + 'static,
+	discover: impl FnOnce(&Operation, &mut FetchTarget, S) -> Result<Discovery<T>> + Send + 'static,
+	open: impl Fn(T) -> Result<Content<R>> + Send + Sync + 'static,
+) -> Result<FetchResult>
+where
+	T: Send + 'static,
+	R: Read,
+{
+	let Some(tx) = tx else {
+		return execute_inner(options, prepare, discover, open).await;
+	};
+
+	let invocation_id = InvocationId::new();
+	let _ = tx.try_send(Event::FetchStarted { invocation_id });
+	let result = execute_inner(options, prepare, discover, open).await;
+	let terminal = if result.is_ok() {
+		Event::FetchCompleted { invocation_id }
+	} else {
+		Event::FetchFailed { invocation_id }
+	};
+	let _ = tx.try_send(terminal);
+	result
+}
+
+// region:    --- Support
+
+async fn execute_inner<S, T, R>(
 	options: FetchOptions,
 	prepare: impl FnOnce(&Operation) -> Result<(FetchTarget, S)> + Send + 'static,
 	discover: impl FnOnce(&Operation, &mut FetchTarget, S) -> Result<Discovery<T>> + Send + 'static,
@@ -131,8 +160,6 @@ where
 	})
 	.await
 }
-
-// region:    --- Support
 
 struct CancelOnDrop(Arc<Operation>);
 
