@@ -1,9 +1,9 @@
 // region:    --- Modules
 
-mod entry;
+mod fetch_web;
 mod git;
 mod http;
 
-pub use entry::fetch_web;
+pub use fetch_web::fetch_web;
 
 // endregion: --- Modules
