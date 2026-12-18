@@ -41,13 +41,13 @@ async fn fetch_web_examples() -> grabr::Result<()> {
 
 ## Lifecycle events
 
-Pass `None` as the second argument to fetch without observing events. To observe local, HTTP, or Git fetches, create a bounded channel with `grabr::new_channel(capacity)` and pass `Some(tx)` or `Some(tx.clone())`. The returned result is authoritative: a full queue drops the new event, and a dropped receiver does not affect retrieval or publication.
+Pass `None` as the second argument to fetch without observing events. To observe local, HTTP, or Git fetches, create a bounded channel with `grabr::new_channel()?` and pass `Some(tx)` or `Some(tx.clone())`. The fetch result is authoritative: a full queue drops the new event, and a dropped receiver does not affect retrieval or publication.
 
 ```rust
 use grabr::{EventError, FetchLocalParams, fetch_local, new_channel};
 
 async fn mirror_with_events() -> Result<(), Box<dyn std::error::Error>> {
-    let (tx, mut rx) = new_channel(4);
+    let (tx, mut rx) = new_channel()?;
     let first = fetch_local(FetchLocalParams::new("./docs", "./vendor/docs"), Some(tx.clone())).await;
     let second = fetch_local(FetchLocalParams::new("./assets", "./vendor/assets"), Some(tx)).await;
 

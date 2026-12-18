@@ -12,7 +12,7 @@ pub async fn fetch_s3(params: FetchS3Params, tx: Option<GrabrTx>) -> Result<Fetc
 
 ## Lifecycle events
 
-Root exports: `Event`, `InvocationId`, `EventError`, `EventResult`, `GrabrTx`, `GrabrRx`, `GrabrSyncTx`, `GrabrSyncRx`, and `new_channel(capacity: usize) -> (GrabrTx, GrabrRx)`. Zero capacity panics. Both endpoints support consuming `into_sync` conversions without changing the queue.
+Root exports: `Event`, `InvocationId`, `EventError`, `EventResult`, `GrabrTx`, `GrabrRx`, `GrabrSyncTx`, `GrabrSyncRx`, and `new_channel() -> EventResult<(GrabrTx, GrabrRx)>`. The queue is bounded, and its capacity is private. Construction errors are reported as `EventError::ChannelUnavailable`. Both endpoints support consuming `into_sync` conversions without changing the queue.
 
 Pass `None` to opt out or `Some(tx.clone())` to share a channel across local, HTTP, and Git fetches. Fetches attempt `FetchStarted` before validation and `FetchCompleted` on `Ok` (including conflicts) or `FetchFailed` on `Err`. `Event::invocation_id()` returns the same opaque UUID v7-backed ID for events from one invocation. Unobserved fetches do not generate an ID.
 

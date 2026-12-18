@@ -106,7 +106,7 @@ fn test_cross_source_fetch_lifecycle() -> Result<()> {
 			continue;
 		};
 		fixture.set_source(Some(("item.txt", b"original")))?;
-		let (tx, rx) = new_channel(2);
+		let (tx, rx) = new_channel()?;
 		let options = FetchOptions::default();
 
 		let first = fixture.fetch_with_events(options.clone(), Some(tx.clone()))?;
@@ -140,7 +140,7 @@ fn test_cross_source_fetch_concurrent_invocation_ids() -> Result<()> {
 	// -- Setup & Fixtures
 	let fixture = Fixture::create(ResourceKind::LocalDir)?.ok_or("Should have a local fixture")?;
 	fixture.set_source(Some(("item.txt", b"content")))?;
-	let (tx, rx) = new_channel(4);
+	let (tx, rx) = new_channel()?;
 	let first = FetchLocalParams::new(fixture.source.clone(), fixture.destination.clone());
 	let second = FetchLocalParams::new(fixture.source.clone(), fixture.destination.new_sibling("other"));
 
@@ -176,16 +176,30 @@ fn test_cross_source_fetch_concurrent_invocation_ids() -> Result<()> {
 fn test_cross_source_fetch_lifecycle_delivery_is_best_effort() -> Result<()> {
 	// -- Setup & Fixtures
 	let fixture = Fixture::create(ResourceKind::LocalDir)?.ok_or("Should have a local fixture")?;
-	let (tx, rx) = new_channel(1);
+	let (tx, rx) = new_channel()?;
 	let options = FetchOptions::default();
 	fixture.set_source(Some(("item.txt", b"original")))?;
+	let seed = FetchLocalParams::new(fixture.source.clone(), fixture.destination.new_sibling("seed"));
+	fixture.runtime.block_on(fetch_local(seed, Some(tx.clone())))?;
+	let buffered = rx.try_recv()?.ok_or("Should have a started event to fill the queue")?;
+	assert!(matches!(buffered, Event::FetchStarted { .. }));
+	assert!(matches!(rx.try_recv()?, Some(Event::FetchCompleted { .. })));
+	assert!(rx.try_recv()?.is_none());
+	let mut buffered_count = 0;
+	while tx.try_send(buffered.clone())?.is_none() {
+		buffered_count += 1;
+	}
 
 	// -- Exec & Check
 	let saturated = fixture.fetch_with_events(options.clone(), Some(tx.clone()))?;
 	assert_eq!(saturated.stats.added, 1);
 	let installed = fixture.destination.join("item.txt");
 	assert_eq!(fs::read(installed.as_std_path())?, b"original");
-	assert!(matches!(rx.try_recv()?, Some(Event::FetchStarted { .. })));
+	for _ in 0..buffered_count {
+		let event = rx.try_recv()?.ok_or("Should preserve every buffered event")?;
+		assert!(matches!(event, Event::FetchStarted { .. }));
+		assert_eq!(event.invocation_id(), buffered.invocation_id());
+	}
 	assert!(rx.try_recv()?.is_none());
 
 	drop(rx);

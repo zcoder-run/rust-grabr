@@ -1,29 +1,25 @@
+use super::new_channel_with_capacity;
 use crate::{Event, EventError, InvocationId, new_channel};
 
 type Result<T> = core::result::Result<T, Box<dyn std::error::Error>>;
 
 #[test]
-fn test_event_channel_new_channel_zero_capacity_panics() -> Result<()> {
+fn test_event_channel_private_constructor_rejects_zero_capacity() -> Result<()> {
 	// -- Setup & Fixtures
-	let result = std::panic::catch_unwind(|| new_channel(0));
+	let capacity = 0;
 
 	// -- Exec
-	let payload = result.err().ok_or("Should panic when capacity is zero")?;
+	let result = new_channel_with_capacity(capacity);
 
 	// -- Check
-	let message = payload
-		.downcast_ref::<String>()
-		.map(String::as_str)
-		.or_else(|| payload.downcast_ref::<&str>().copied())
-		.ok_or("Should panic with a text message")?;
-	assert!(message.contains("got 0"), "message: {message}");
+	assert!(matches!(result, Err(EventError::ChannelUnavailable)));
 	Ok(())
 }
 
 #[tokio::test]
 async fn test_event_channel_sender_clone_shares_receiver_stream() -> Result<()> {
 	// -- Setup & Fixtures
-	let (tx, mut rx) = new_channel(4);
+	let (tx, mut rx) = new_channel()?;
 	let tx_clone = tx.clone();
 	let first_id = InvocationId::new();
 	let second_id = InvocationId::new();
@@ -54,7 +50,7 @@ async fn test_event_channel_sender_clone_shares_receiver_stream() -> Result<()> 
 #[test]
 fn test_event_channel_sync_conversion_preserves_buffered_events() -> Result<()> {
 	// -- Setup & Fixtures
-	let (tx, rx) = new_channel(4);
+	let (tx, rx) = new_channel()?;
 	let invocation_id = InvocationId::new();
 	assert!(tx.try_send(Event::FetchStarted { invocation_id })?.is_none());
 	drop(tx);
@@ -73,7 +69,7 @@ fn test_event_channel_sync_conversion_preserves_buffered_events() -> Result<()> 
 #[test]
 fn test_event_channel_sender_continues_after_sync_conversion() -> Result<()> {
 	// -- Setup & Fixtures
-	let (tx, rx) = new_channel(4);
+	let (tx, rx) = new_channel()?;
 	let rx = rx.into_sync();
 	let invocation_id = InvocationId::new();
 
@@ -91,7 +87,7 @@ fn test_event_channel_sender_continues_after_sync_conversion() -> Result<()> {
 #[tokio::test]
 async fn test_event_channel_drains_buffered_events_before_closure() -> Result<()> {
 	// -- Setup & Fixtures
-	let (tx, mut rx) = new_channel(4);
+	let (tx, mut rx) = new_channel()?;
 	let invocation_id = InvocationId::new();
 	tx.send(Event::FetchStarted { invocation_id }).await?;
 	tx.send(Event::FetchCompleted { invocation_id }).await?;
@@ -112,7 +108,7 @@ async fn test_event_channel_drains_buffered_events_before_closure() -> Result<()
 #[test]
 fn test_event_channel_try_send_full_queue_returns_unsent_event() -> Result<()> {
 	// -- Setup & Fixtures
-	let (tx, rx) = new_channel(1);
+	let (tx, rx) = new_channel_with_capacity(1)?;
 	let buffered_id = InvocationId::new();
 	let unsent_id = InvocationId::new();
 	assert!(rx.try_recv()?.is_none());
@@ -145,7 +141,7 @@ fn test_event_channel_try_send_full_queue_returns_unsent_event() -> Result<()> {
 #[tokio::test]
 async fn test_event_channel_send_reports_disconnected_receiver() -> Result<()> {
 	// -- Setup & Fixtures
-	let (tx, rx) = new_channel(2);
+	let (tx, rx) = new_channel()?;
 	let sync_tx = tx.clone().into_sync();
 	let event = Event::FetchStarted {
 		invocation_id: InvocationId::new(),
@@ -162,7 +158,7 @@ async fn test_event_channel_send_reports_disconnected_receiver() -> Result<()> {
 #[tokio::test]
 async fn test_event_channel_sender_conversion_shares_queue_with_async_sender() -> Result<()> {
 	// -- Setup & Fixtures
-	let (tx, mut rx) = new_channel(2);
+	let (tx, mut rx) = new_channel()?;
 	let sync_tx = tx.clone().into_sync().clone();
 	let invocation_id = InvocationId::new();
 

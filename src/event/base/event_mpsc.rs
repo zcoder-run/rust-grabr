@@ -1,10 +1,23 @@
 //! Asynchronous multi-producer channel endpoint wrappers.
 
+#![allow(unused)]
+
 use super::event_base_error::{EventBaseError, EventBaseResult};
-use super::support;
-use crossfire::{AsyncRx, MAsyncTx, MTx, Rx, mpsc};
+use super::{DEFAULT_CAPACITY, support};
+use crossfire::{AsyncRx, MAsyncTx, MTx, Rx, TryRecvError, TrySendError, mpsc};
 
 // region:    --- Factories
+
+/// Creates a bounded asynchronous MPSC channel with [`DEFAULT_CAPACITY`].
+///
+/// `name` is retained by both endpoints for diagnostics and disconnection
+/// errors.
+pub(crate) fn new_mpsc_bounded_default<T>(name: &'static str) -> EventBaseResult<(MpscTx<T>, MpscRx<T>)>
+where
+	T: Send + 'static,
+{
+	new_mpsc_bounded(name, DEFAULT_CAPACITY)
+}
 
 /// Creates a bounded asynchronous MPSC channel.
 ///
@@ -27,8 +40,8 @@ where
 
 /// Multi-producer sender. Clonable, allowing multiple senders.
 pub(crate) struct MpscTx<T: Send + 'static> {
-	inner: MAsyncTx<mpsc::Array<T>>,
-	name: &'static str,
+	pub(super) inner: MAsyncTx<mpsc::Array<T>>,
+	pub(super) name: &'static str,
 }
 
 // Implemented manually because deriving Clone can unnecessarily require T: Clone,
@@ -42,11 +55,36 @@ impl<T: Send + 'static> Clone for MpscTx<T> {
 	}
 }
 
+impl<T: Send + 'static> std::fmt::Debug for MpscTx<T> {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		f.debug_struct("MpscTx").field("name", &self.name).finish()
+	}
+}
+
+/// Sender operations.
 impl<T> MpscTx<T>
 where
 	T: Send + 'static,
 {
+	/// Returns the diagnostic name assigned when the channel was created.
+	pub(crate) fn name(&self) -> &'static str {
+		self.name
+	}
+
+	/// Returns whether every receiver has disconnected.
+	pub(crate) fn is_disconnected(&self) -> bool {
+		self.inner.is_disconnected()
+	}
+
 	/// Sends asynchronously, waiting while the bounded queue is full.
+	///
+	/// `T: Unpin` is required by Crossfire's asynchronous send future. Callers that
+	/// need to send a `!Unpin` value can use a movable pinned owner such as `Pin<Box<T>>`
+	/// as the channel payload type.
+	///
+	/// If the receiver disconnects, returns [`EventBaseError::TxDisconnected`]
+	/// and does not recover `message`. Cancelling the returned future before it
+	/// completes leaves delivery unspecified.
 	pub(crate) async fn send(&self, message: T) -> EventBaseResult<()>
 	where
 		T: Unpin,
@@ -60,6 +98,29 @@ where
 	/// disconnected. The message is not recovered in that case.
 	pub(crate) fn try_send(&self, message: T) -> EventBaseResult<Option<T>> {
 		support::handle_try_send_result(self.inner.try_send(message), self.name)
+	}
+
+	/// Sends on the current thread, blocking only when the bounded channel is full.
+	///
+	/// The non-blocking attempt avoids converting sender modes while capacity is
+	/// available. On backpressure, the recovered message is sent through a cloned
+	/// blocking handle, preserving this sender for subsequent asynchronous use.
+	///
+	/// This blocks the current thread while the channel is full. Do not call it
+	/// where blocking prevents the receiver from making progress. A disconnected
+	/// receiver returns [`EventBaseError::TxDisconnected`] without recovering the
+	/// message.
+	pub(crate) fn send_sync(&self, message: T) -> EventBaseResult<()> {
+		match self.inner.try_send(message) {
+			Ok(()) => Ok(()),
+			Err(TrySendError::Full(message)) => self
+				.inner
+				.clone()
+				.into_blocking()
+				.send(message)
+				.map_err(|_e| EventBaseError::TxDisconnected { name: self.name }),
+			Err(TrySendError::Disconnected(_)) => Err(EventBaseError::TxDisconnected { name: self.name }),
+		}
 	}
 
 	/// Converts this sender handle to blocking mode without changing the channel.
@@ -77,8 +138,8 @@ where
 
 /// Single-consumer receiver. Not clonable.
 pub(crate) struct MpscRx<T: Send + 'static> {
-	inner: AsyncRx<mpsc::Array<T>>,
-	name: &'static str,
+	pub(super) inner: AsyncRx<mpsc::Array<T>>,
+	pub(super) name: &'static str,
 }
 
 impl<T: Send + 'static> std::fmt::Debug for MpscRx<T> {
@@ -87,10 +148,21 @@ impl<T: Send + 'static> std::fmt::Debug for MpscRx<T> {
 	}
 }
 
+/// Receiver operations.
 impl<T> MpscRx<T>
 where
 	T: Send + 'static,
 {
+	/// Returns the diagnostic name assigned when the channel was created.
+	pub(crate) fn name(&self) -> &'static str {
+		self.name
+	}
+
+	/// Returns whether every sender has disconnected.
+	pub(crate) fn is_disconnected(&self) -> bool {
+		self.inner.is_disconnected()
+	}
+
 	/// Mutable access keeps the receive future `Send` without requiring this single-consumer receiver to be `Sync`.
 	///
 	/// Returns [`EventBaseError::RxDisconnected`] after every sender has
@@ -100,8 +172,15 @@ where
 	}
 
 	/// Attempts to receive without blocking, returning `None` while the queue is empty and connected.
+	///
+	/// Returns [`EventBaseError::RxDisconnected`] after all senders disconnect and
+	/// the queue is drained.
 	pub(crate) fn try_recv(&self) -> EventBaseResult<Option<T>> {
-		support::handle_try_recv_result(self.inner.try_recv(), self.name)
+		match self.inner.try_recv() {
+			Ok(value) => Ok(Some(value)),
+			Err(error @ TryRecvError::Empty) => support::handle_try_recv_error(error, self.name),
+			Err(error @ TryRecvError::Disconnected) => support::handle_try_recv_error(error, self.name),
+		}
 	}
 
 	/// Converts the sole receiver to blocking mode without changing the channel.
@@ -131,6 +210,7 @@ impl<T: Send + 'static> Clone for SyncMpscTx<T> {
 	}
 }
 
+/// Blocking send operations.
 impl<T: Send + 'static> SyncMpscTx<T> {
 	/// Sends a message, blocking the current thread while the queue is full.
 	pub(crate) fn send_sync(&self, message: T) -> EventBaseResult<()> {

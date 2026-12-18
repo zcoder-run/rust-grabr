@@ -22,13 +22,9 @@ pub(super) fn handle_recv_result<T, E>(result: core::result::Result<T, E>, name:
 	result.map_err(|_| EventBaseError::RxDisconnected { name })
 }
 
-pub(super) fn handle_try_recv_result<T>(
-	result: core::result::Result<T, TryRecvError>,
-	name: &'static str,
-) -> EventBaseResult<Option<T>> {
-	match result {
-		Ok(message) => Ok(Some(message)),
-		Err(TryRecvError::Empty) => Ok(None),
-		Err(TryRecvError::Disconnected) => Err(EventBaseError::RxDisconnected { name }),
+pub(super) fn handle_try_recv_error<T>(error: TryRecvError, name: &'static str) -> EventBaseResult<Option<T>> {
+	match error {
+		TryRecvError::Empty => Ok(None),
+		TryRecvError::Disconnected => Err(EventBaseError::RxDisconnected { name }),
 	}
 }
