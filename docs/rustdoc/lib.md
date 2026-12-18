@@ -18,10 +18,10 @@ be selected with [`WebStrategy`].
 
 ## Lifecycle events
 
-Each fetch takes an optional [`GrabrTx`] as its second argument. Pass `None` to
-opt out or use [`new_channel`] to create a bounded channel. It returns an
-[`EventResult`] with the sender and receiver. Pass `Some(tx.clone())`
-to share one channel across fetches. Local and web retrieval attempt [`Event::FetchStarted`]
+Each fetch accepts a [`GrabrTx`] directly or as `Some(tx)` in its second argument.
+Pass `None` to opt out or use [`new_channel`] to create a bounded channel. It returns
+an [`EventResult`] with the sender and receiver. Pass `tx.clone()` to share one
+channel across fetches. Local and web retrieval attempt [`Event::FetchStarted`]
 before validation and one terminal event for a returned result: [`Event::FetchCompleted`]
 for success, including conflicts, or [`Event::FetchFailed`] for an error. Use
 [`Event::invocation_id`] to correlate notifications from the same fetch.

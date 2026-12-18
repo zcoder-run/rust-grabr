@@ -16,4 +16,4 @@ The first HTTP request is not delayed. Before each subsequent request in the sam
 
 ## Lifecycle events
 
-Pass `None` to fetch without events, or `Some(tx)` from [`crate::new_channel`] to observe best-effort lifecycle notifications for HTTP or Git. A full queue or disconnected receiver never changes the fetch result.
+Pass `None` to fetch without events, or pass the sender from [`crate::new_channel`] directly as `tx` or wrapped in `Some(tx)` to observe best-effort lifecycle notifications for HTTP or Git. A full queue or disconnected receiver never changes the fetch result.

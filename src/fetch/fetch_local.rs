@@ -17,7 +17,7 @@ use std::path::Path;
 /// walking a directory are skipped. Run this future on Tokio with time enabled if a
 /// timeout is configured.
 #[doc = include_str!("../../docs/rustdoc/fetch/local/fetch_local.md")]
-pub async fn fetch_local(params: FetchLocalParams, tx: Option<GrabrTx>) -> Result<FetchOutcome> {
+pub async fn fetch_local(params: FetchLocalParams, tx: impl Into<Option<GrabrTx>>) -> Result<FetchOutcome> {
 	let FetchLocalParams {
 		path,
 		dest_dir,
@@ -25,7 +25,7 @@ pub async fn fetch_local(params: FetchLocalParams, tx: Option<GrabrTx>) -> Resul
 	} = params;
 	execute(
 		options,
-		tx,
+		tx.into(),
 		move |operation| prepare(operation, &path, &dest_dir),
 		|operation, _, input| discover(operation, input),
 		open,

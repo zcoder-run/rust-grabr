@@ -12,4 +12,4 @@ If a timeout is configured, run the future on Tokio with time enabled.
 
 ## Lifecycle events
 
-Pass `None` to fetch without events, or `Some(tx)` from [`crate::new_channel`] to observe best-effort lifecycle notifications. A full queue or disconnected receiver never changes the fetch result.
+Pass `None` to fetch without events, or pass the sender from [`crate::new_channel`] directly as `tx` or wrapped in `Some(tx)` to observe best-effort lifecycle notifications. A full queue or disconnected receiver never changes the fetch result.

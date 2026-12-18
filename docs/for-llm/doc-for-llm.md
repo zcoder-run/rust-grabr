@@ -3,9 +3,9 @@
 ## Entry points
 
 ```rust
-pub async fn fetch_local(params: FetchLocalParams, tx: Option<GrabrTx>) -> Result<FetchResult>;
-pub async fn fetch_web(params: FetchWebParams, tx: Option<GrabrTx>) -> Result<FetchResult>;
-pub async fn fetch_s3(params: FetchS3Params, tx: Option<GrabrTx>) -> Result<FetchResult>;
+pub async fn fetch_local(params: FetchLocalParams, tx: impl Into<Option<GrabrTx>>) -> Result<FetchOutcome>;
+pub async fn fetch_web(params: FetchWebParams, tx: impl Into<Option<GrabrTx>>) -> Result<FetchOutcome>;
+pub async fn fetch_s3(params: FetchS3Params, tx: impl Into<Option<GrabrTx>>) -> Result<FetchOutcome>;
 ```
 
 `fetch_s3` is reserved and panics when awaited without emitting events. Run fetch futures on Tokio. HTTP requires runtime I/O and time; a configured timeout also requires Tokio time. Git requires `git` on `PATH`.
@@ -14,9 +14,9 @@ pub async fn fetch_s3(params: FetchS3Params, tx: Option<GrabrTx>) -> Result<Fetc
 
 Root exports: `Entry`, `Event`, `InvocationId`, `EventError`, `EventResult`, `GrabrTx`, `GrabrRx`, `GrabrSyncTx`, `GrabrSyncRx`, and `new_channel() -> EventResult<(GrabrTx, GrabrRx)>`. The queue is bounded, and its capacity is private. Construction errors are reported as `EventError::ChannelUnavailable`. Both endpoints support consuming `into_sync` conversions without changing the queue.
 
-Pass `None` to opt out or `Some(tx.clone())` to share a channel across local, HTTP, and Git fetches. Fetches attempt `FetchStarted` before validation and `FetchCompleted` on `Ok` (including conflicts) or `FetchFailed` on `Err`. `Event::invocation_id()` returns the same opaque UUID v7-backed ID for events from one invocation. Unobserved fetches do not generate an ID.
+Pass `None` to opt out, or pass `tx` directly or as `Some(tx)` to observe local, HTTP, and Git fetches. Clone the sender to share the channel. Fetches attempt `FetchStarted` before validation and `FetchCompleted` on `Ok` (including conflicts) or `FetchFailed` on `Err`. `Event::invocation_id()` returns the same opaque UUID v7-backed ID for events from one invocation. Unobserved fetches do not generate an ID.
 
-On success, fetches attempt `Event::Entry { invocation_id, entry }` once per `FetchResult.files` item, in result order before `FetchCompleted`. `Entry` contains `source: String` (the redacted fetch identity, not a per-file URL), `dest_dir: SPath` (the resolved destination root), and `file: FetchedFile` (the outcome, including unchanged paths, conflicts, and removals). `Entry::dest_path()` joins the destination root and reported relative path. Failed fetches emit no entry reports; `FetchResult.files` remains authoritative on success.
+On success, fetches attempt `Event::Entry { invocation_id, entry }` once per `FetchOutcome.files` item, in result order before `FetchCompleted`. `Entry` contains `source: String` (the redacted fetch identity, not a per-file URL), `dest_dir: SPath` (the resolved destination root), and `file: FetchedFile` (the outcome, including unchanged paths, conflicts, and removals). `Entry::dest_path()` joins the destination root and reported relative path. Failed fetches emit no entry reports; `FetchOutcome.files` remains authoritative on success.
 
 Fetches use `try_send` and discard the new event if the queue is full. Disconnection does not change the result, and cancellation does not guarantee a terminal event. Drain with `GrabrRx::recv` until `EventError::ChannelClosed`, which means all senders are dropped and the queue is empty, not merely that a fetch finished.
 
@@ -92,7 +92,7 @@ pub enum WebStrategy {
 }
 
 #[non_exhaustive]
-pub struct FetchResult {
+pub struct FetchOutcome {
     pub source: String,
     pub kind: ResourceKind,
     pub dest_dir: SPath,
@@ -152,7 +152,7 @@ pub enum ResourceKind {
 }
 ```
 
-`WebStrategy::Auto` detects supported Git URLs; `Http` forces HTTP; `Git` requires Git retrieval. `FetchResult.source` is a stable identity without credentials or sensitive URL parameters. Files are ordered by destination-relative path. `FetchedFile.conflict` is set exactly for `FileStatus::Conflict`. `bytes_transferred` counts newly retrieved payload bytes, including local reads for materialization, but excludes protocol overhead, metadata, destination verification, and reused content. `has_changes()` checks added, updated, or removed files; `has_conflicts()` checks conflicts.
+`WebStrategy::Auto` detects supported Git URLs; `Http` forces HTTP; `Git` requires Git retrieval. `FetchOutcome.source` is a stable identity without credentials or sensitive URL parameters. Files are ordered by destination-relative path. `FetchedFile.conflict` is set exactly for `FileStatus::Conflict`. `bytes_transferred` counts newly retrieved payload bytes, including local reads for materialization, but excludes protocol overhead, metadata, destination verification, and reused content. `has_changes()` checks added, updated, or removed files; `has_conflicts()` checks conflicts.
 
 ### Errors
 
