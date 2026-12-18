@@ -26,6 +26,12 @@ before validation and one terminal event for a returned result: [`Event::FetchCo
 for success, including conflicts, or [`Event::FetchFailed`] for an error. Use
 [`Event::invocation_id`] to correlate notifications from the same fetch.
 
+On success, [`Event::Entry`] is attempted for each item in [`FetchResult::files`],
+in report order, before completion. Each [`Entry`] contains the fetch source
+identity, resolved destination directory, and [`FetchedFile`] outcome. Use
+[`Entry::dest_path`] for the full destination path. Failed fetches do not emit
+entry reports, even if publication made partial changes.
+
 Events are best effort. A full queue drops the new event; a disconnected receiver
 does not change the fetch result. Cancelling a fetch does not guarantee a terminal
 event. [`GrabrRx::recv`] reports [`EventError::ChannelClosed`] only after all

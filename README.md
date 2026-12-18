@@ -67,6 +67,8 @@ async fn mirror_with_events() -> Result<(), Box<dyn std::error::Error>> {
 
 Use `Event::invocation_id()` to correlate notifications. `FetchStarted` precedes validation. `FetchCompleted` means the fetch returned `Ok`, even if the result reports conflicts; `FetchFailed` means it returned `Err`. Cancelling the future does not guarantee a terminal event. A fetch ending does not close the channel: `recv` reports `ChannelClosed` only after all senders are dropped and queued events are drained.
 
+After a successful fetch, `Event::Entry { invocation_id, entry }` is attempted for each reported path before `FetchCompleted`. Inspect `entry.file.status` to distinguish writes from unchanged paths, conflicts, and removals. `entry.dest_path()` gives the full destination path, which might no longer exist for a removal. `entry.source` identifies the fetch source without credentials or sensitive URL parameters; it is not a per-file URL. Use `FetchResult.files` when you need the complete report.
+
 ## Sources
 
 - `fetch_local` copies a local file or directory.

@@ -12,9 +12,11 @@ pub async fn fetch_s3(params: FetchS3Params, tx: Option<GrabrTx>) -> Result<Fetc
 
 ## Lifecycle events
 
-Root exports: `Event`, `InvocationId`, `EventError`, `EventResult`, `GrabrTx`, `GrabrRx`, `GrabrSyncTx`, `GrabrSyncRx`, and `new_channel() -> EventResult<(GrabrTx, GrabrRx)>`. The queue is bounded, and its capacity is private. Construction errors are reported as `EventError::ChannelUnavailable`. Both endpoints support consuming `into_sync` conversions without changing the queue.
+Root exports: `Entry`, `Event`, `InvocationId`, `EventError`, `EventResult`, `GrabrTx`, `GrabrRx`, `GrabrSyncTx`, `GrabrSyncRx`, and `new_channel() -> EventResult<(GrabrTx, GrabrRx)>`. The queue is bounded, and its capacity is private. Construction errors are reported as `EventError::ChannelUnavailable`. Both endpoints support consuming `into_sync` conversions without changing the queue.
 
 Pass `None` to opt out or `Some(tx.clone())` to share a channel across local, HTTP, and Git fetches. Fetches attempt `FetchStarted` before validation and `FetchCompleted` on `Ok` (including conflicts) or `FetchFailed` on `Err`. `Event::invocation_id()` returns the same opaque UUID v7-backed ID for events from one invocation. Unobserved fetches do not generate an ID.
+
+On success, fetches attempt `Event::Entry { invocation_id, entry }` once per `FetchResult.files` item, in result order before `FetchCompleted`. `Entry` contains `source: String` (the redacted fetch identity, not a per-file URL), `dest_dir: SPath` (the resolved destination root), and `file: FetchedFile` (the outcome, including unchanged paths, conflicts, and removals). `Entry::dest_path()` joins the destination root and reported relative path. Failed fetches emit no entry reports; `FetchResult.files` remains authoritative on success.
 
 Fetches use `try_send` and discard the new event if the queue is full. Disconnection does not change the result, and cancellation does not guarantee a terminal event. Drain with `GrabrRx::recv` until `EventError::ChannelClosed`, which means all senders are dropped and the queue is empty, not merely that a fetch finished.
 

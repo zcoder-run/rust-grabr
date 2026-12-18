@@ -5,7 +5,7 @@ use super::operation::{Content, Operation, SourceFile, StagedBatch};
 use super::selection::ContentPath;
 use super::sync::publication;
 use super::sync::{RetrievalMetadata, SourceBinding};
-use crate::{Error, Event, FetchOptions, FetchResult, GrabrTx, InvocationId, ResourceKind, Result};
+use crate::{Entry, Error, Event, FetchOptions, FetchResult, GrabrTx, InvocationId, ResourceKind, Result};
 use std::io::Read;
 use std::sync::Arc;
 
@@ -71,7 +71,17 @@ where
 	let invocation_id = InvocationId::new();
 	let _ = tx.try_send(Event::FetchStarted { invocation_id });
 	let result = execute_inner(options, prepare, discover, open).await;
-	let terminal = if result.is_ok() {
+	let terminal = if let Ok(report) = &result {
+		for file in &report.files {
+			let _ = tx.try_send(Event::Entry {
+				invocation_id,
+				entry: Entry {
+					source: report.source.clone(),
+					dest_dir: report.dest_dir.clone(),
+					file: file.clone(),
+				},
+			});
+		}
 		Event::FetchCompleted { invocation_id }
 	} else {
 		Event::FetchFailed { invocation_id }

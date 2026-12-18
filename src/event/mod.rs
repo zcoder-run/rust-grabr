@@ -15,7 +15,7 @@ mod grabr_tx;
 
 pub use channel::new_channel;
 pub use error::{EventError, EventResult};
-pub use event_type::{Event, InvocationId};
+pub use event_type::{Entry, Event, InvocationId};
 pub use grabr_rx::{GrabrRx, GrabrSyncRx};
 pub use grabr_tx::{GrabrSyncTx, GrabrTx};
 

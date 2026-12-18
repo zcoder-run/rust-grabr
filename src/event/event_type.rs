@@ -15,16 +15,44 @@ impl InvocationId {
 
 // endregion: --- Invocationid
 
+/// A reported destination outcome from a successful fetch.
+#[derive(Debug, Clone)]
+#[non_exhaustive]
+pub struct Entry {
+	/// The credential-free identity of the fetch source, not a per-file locator.
+	pub source: String,
+
+	/// The resolved destination directory.
+	pub dest_dir: simple_fs::SPath,
+
+	/// The outcome and destination-relative path, including conflicts and removals.
+	pub file: crate::FetchedFile,
+}
+
+/// Destination access
+impl Entry {
+	/// Returns the full destination path. The path need not exist after synchronization.
+	pub fn dest_path(&self) -> simple_fs::SPath {
+		self.dest_dir.join(self.file.path.as_str())
+	}
+}
+
 /// Lifecycle event for one Grabr fetch invocation.
 ///
 /// Marked `#[non_exhaustive]` so additional lifecycle events can be added without a
 /// breaking change. Events carry only the lifecycle variant and the invocation ID;
 /// the returned fetch result remains authoritative.
+///
+/// The payload restriction applies to lifecycle markers. [`Self::Entry`] additionally
+/// carries one destination report.
 #[non_exhaustive]
 #[derive(Debug, Clone)]
 pub enum Event {
 	/// The fetch invocation started.
 	FetchStarted { invocation_id: InvocationId },
+
+	/// One outcome from the successful fetch report, attempted before `FetchCompleted`.
+	Entry { invocation_id: InvocationId, entry: Entry },
 
 	/// The fetch invocation completed successfully.
 	FetchCompleted { invocation_id: InvocationId },
@@ -38,6 +66,7 @@ impl Event {
 	pub fn invocation_id(&self) -> InvocationId {
 		match self {
 			Self::FetchStarted { invocation_id }
+			| Self::Entry { invocation_id, .. }
 			| Self::FetchCompleted { invocation_id }
 			| Self::FetchFailed { invocation_id } => *invocation_id,
 		}

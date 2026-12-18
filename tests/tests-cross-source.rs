@@ -111,7 +111,7 @@ fn test_cross_source_fetch_lifecycle() -> Result<()> {
 
 		let first = fixture.fetch_with_events(options.clone(), Some(tx.clone()))?;
 		assert_eq!(first.stats.added, 1);
-		let first_id = check_lifecycle_pair(&rx, true)?;
+		let first_id = check_fetch_events(&rx, Some(&first))?;
 		assert!(rx.try_recv()?.is_none());
 
 		let installed = fixture.destination.join("item.txt");
@@ -119,19 +119,42 @@ fn test_cross_source_fetch_lifecycle() -> Result<()> {
 		fixture.set_source(Some(("item.txt", b"upstream edit")))?;
 		let conflict = fixture.fetch_with_events(options.clone(), Some(tx.clone()))?;
 		assert!(conflict.has_conflicts());
-		let conflict_id = check_lifecycle_pair(&rx, true)?;
+		let conflict_id = check_fetch_events(&rx, Some(&conflict))?;
 
 		let limited = fixture.fetch_with_events(options.clone().with_max_files(0), Some(tx.clone()));
 		assert!(matches!(limited, Err(Error::MaxFilesExceeded { limit: 0, actual: 1 })));
-		let limited_id = check_lifecycle_pair(&rx, false)?;
+		let limited_id = check_fetch_events(&rx, None)?;
 
 		let invalid = fixture.fetch_with_events(options.with_concurrency(0), Some(tx));
 		assert!(matches!(invalid, Err(Error::InvalidConfiguration(_))));
-		let invalid_id = check_lifecycle_pair(&rx, false)?;
+		let invalid_id = check_fetch_events(&rx, None)?;
 		assert_eq!(HashSet::from([first_id, conflict_id, limited_id, invalid_id]).len(), 4);
 		assert!(matches!(rx.try_recv(), Err(EventError::ChannelClosed)));
 		assert_eq!(fs::read(installed.as_std_path())?, b"local edit");
 	}
+	Ok(())
+}
+
+#[test]
+fn test_cross_source_fetch_entries_follow_report_order() -> Result<()> {
+	// -- Setup & Fixtures
+	let fixture = Fixture::create(ResourceKind::LocalDir)?.ok_or("Should have a local fixture")?;
+	fixture.set_source(Some(("a.txt", b"old")))?;
+	fixture.fetch(FetchOptions::default())?;
+	fixture.set_source(Some(("z.txt", b"new")))?;
+	let (tx, rx) = new_channel()?;
+
+	// -- Exec
+	let report = fixture.fetch_with_events(FetchOptions::default().with_prune(true), Some(tx))?;
+
+	// -- Check
+	assert_eq!(report.stats.removed, 1);
+	assert_eq!(report.stats.added, 1);
+	assert_eq!(report.files[0].path.as_str(), "a.txt");
+	assert_eq!(report.files[1].path.as_str(), "z.txt");
+	assert!(!report.dest_dir.join("a.txt").exists());
+	check_fetch_events(&rx, Some(&report))?;
+	assert!(matches!(rx.try_recv(), Err(EventError::ChannelClosed)));
 	Ok(())
 }
 
@@ -153,14 +176,21 @@ fn test_cross_source_fetch_concurrent_invocation_ids() -> Result<()> {
 	assert_eq!(first?.stats.added, 1);
 	assert_eq!(second?.stats.added, 1);
 	let mut started = HashSet::new();
+	let mut entries = HashSet::new();
 	let mut completed = HashSet::new();
-	for _ in 0..4 {
+	for _ in 0..6 {
 		let event = rx.try_recv()?.ok_or("Should have a buffered lifecycle event")?;
 		let id = event.invocation_id();
 		match event {
 			Event::FetchStarted { .. } => assert!(started.insert(id)),
-			Event::FetchCompleted { .. } => {
+			Event::Entry { entry, .. } => {
 				assert!(started.contains(&id));
+				assert!(!completed.contains(&id));
+				assert!(entries.insert(id));
+				assert_eq!(entry.file.path.as_str(), "item.txt");
+			}
+			Event::FetchCompleted { .. } => {
+				assert!(entries.contains(&id));
 				assert!(completed.insert(id));
 			}
 			unexpected => return Err(format!("Unexpected lifecycle event: {unexpected:?}").into()),
@@ -183,6 +213,7 @@ fn test_cross_source_fetch_lifecycle_delivery_is_best_effort() -> Result<()> {
 	fixture.runtime.block_on(fetch_local(seed, Some(tx.clone())))?;
 	let buffered = rx.try_recv()?.ok_or("Should have a started event to fill the queue")?;
 	assert!(matches!(buffered, Event::FetchStarted { .. }));
+	assert!(matches!(rx.try_recv()?, Some(Event::Entry { .. })));
 	assert!(matches!(rx.try_recv()?, Some(Event::FetchCompleted { .. })));
 	assert!(rx.try_recv()?.is_none());
 	let mut buffered_count = 0;
@@ -213,16 +244,34 @@ fn test_cross_source_fetch_lifecycle_delivery_is_best_effort() -> Result<()> {
 
 // region:    --- Test Support
 
-fn check_lifecycle_pair(rx: &GrabrRx, succeeded: bool) -> Result<grabr::InvocationId> {
+fn check_fetch_events(rx: &GrabrRx, report: Option<&FetchResult>) -> Result<grabr::InvocationId> {
 	let started = rx.try_recv()?.ok_or("Should receive a started event")?;
-	let terminal = rx.try_recv()?.ok_or("Should receive a terminal event")?;
 	assert!(matches!(started, Event::FetchStarted { .. }));
+	let id = started.invocation_id();
+	if let Some(report) = report {
+		for file in &report.files {
+			let event = rx.try_recv()?.ok_or("Should receive an entry event")?;
+			let Event::Entry { invocation_id, entry } = event else {
+				return Err(format!("Expected an entry event, got {event:?}").into());
+			};
+			assert_eq!(invocation_id, id);
+			assert_eq!(entry.source, report.source);
+			assert!(!entry.source.contains("fixture-secret"));
+			assert_eq!(entry.dest_dir, report.dest_dir);
+			assert_eq!(entry.dest_path(), report.dest_dir.join(file.path.as_str()));
+			assert_eq!(entry.file.path, file.path);
+			assert_eq!(entry.file.size, file.size);
+			assert_eq!(entry.file.status, file.status);
+			assert_eq!(entry.file.conflict, file.conflict);
+		}
+	}
+	let terminal = rx.try_recv()?.ok_or("Should receive a terminal event")?;
 	assert!(matches!(
-		(succeeded, &terminal),
+		(report.is_some(), &terminal),
 		(true, Event::FetchCompleted { .. }) | (false, Event::FetchFailed { .. })
 	));
-	assert_eq!(started.invocation_id(), terminal.invocation_id());
-	Ok(started.invocation_id())
+	assert_eq!(terminal.invocation_id(), id);
+	Ok(id)
 }
 
 fn check_contract(fixture: &Fixture) -> Result<()> {
