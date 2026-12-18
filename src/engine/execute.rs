@@ -5,7 +5,7 @@ use super::operation::{Content, Operation, SourceFile, StagedBatch};
 use super::selection::ContentPath;
 use super::sync::publication;
 use super::sync::{RetrievalMetadata, SourceBinding};
-use crate::{Entry, Error, Event, FetchOptions, FetchResult, GrabrTx, InvocationId, ResourceKind, Result};
+use crate::{Entry, Error, Event, FetchOptions, FetchOutcome, GrabrTx, InvocationId, ResourceKind, Result};
 use std::io::Read;
 use std::sync::Arc;
 
@@ -59,7 +59,7 @@ pub(crate) async fn execute<S, T, R>(
 	prepare: impl FnOnce(&Operation) -> Result<(FetchTarget, S)> + Send + 'static,
 	discover: impl FnOnce(&Operation, &mut FetchTarget, S) -> Result<Discovery<T>> + Send + 'static,
 	open: impl Fn(T) -> Result<Content<R>> + Send + Sync + 'static,
-) -> Result<FetchResult>
+) -> Result<FetchOutcome>
 where
 	T: Send + 'static,
 	R: Read,
@@ -97,7 +97,7 @@ async fn execute_inner<S, T, R>(
 	prepare: impl FnOnce(&Operation) -> Result<(FetchTarget, S)> + Send + 'static,
 	discover: impl FnOnce(&Operation, &mut FetchTarget, S) -> Result<Discovery<T>> + Send + 'static,
 	open: impl Fn(T) -> Result<Content<R>> + Send + Sync + 'static,
-) -> Result<FetchResult>
+) -> Result<FetchOutcome>
 where
 	T: Send + 'static,
 	R: Read,
@@ -160,7 +160,7 @@ where
 		}
 		batch.transform_html(&operation)?;
 		let files = publication::publish(&operation, &destination, &binding, &batch, retrieval)?;
-		Ok(FetchResult::from_report(
+		Ok(FetchOutcome::from_report(
 			source,
 			kind,
 			destination.root.clone(),

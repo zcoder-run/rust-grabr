@@ -3,12 +3,12 @@
 // region:    --- Modules
 
 mod error;
-mod params;
-mod result;
+mod fetch_outcome;
+mod fetch_params;
 
 pub use error::{Error, Result};
-pub use params::{FetchLocalParams, FetchOptions, FetchS3Params, FetchWebParams, WebStrategy};
-pub(crate) use result::FileOutcome;
-pub use result::{ConflictReason, FetchResult, FetchStats, FetchedFile, FileStatus, ResourceKind};
+pub(crate) use fetch_outcome::FileOutcome;
+pub use fetch_outcome::{ConflictReason, FetchOutcome, FetchStats, FetchedFile, FileStatus, ResourceKind};
+pub use fetch_params::{FetchLocalParams, FetchOptions, FetchS3Params, FetchWebParams, WebStrategy};
 
 // endregion: --- Modules

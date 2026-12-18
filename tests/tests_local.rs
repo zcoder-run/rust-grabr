@@ -1,4 +1,4 @@
-use grabr::{ConflictReason, Error, FetchLocalParams, FetchResult, FileStatus, ResourceKind, fetch_local};
+use grabr::{ConflictReason, Error, FetchLocalParams, FetchOutcome, FileStatus, ResourceKind, fetch_local};
 use simple_fs::{SPath, ensure_dir};
 use std::fs;
 use std::io;
@@ -243,7 +243,7 @@ fn fixture(name: &str) -> Result<(Runtime, SPath)> {
 	))
 }
 
-fn statuses(result: &FetchResult) -> Vec<(&str, FileStatus)> {
+fn statuses(result: &FetchOutcome) -> Vec<(&str, FileStatus)> {
 	result.files.iter().map(|file| (file.path.as_str(), file.status)).collect()
 }
 

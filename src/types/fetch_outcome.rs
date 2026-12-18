@@ -5,7 +5,7 @@ use simple_fs::SPath;
 /// The reported outcome of a successful fetch, including any destination conflicts.
 #[derive(Debug, Clone)]
 #[non_exhaustive]
-pub struct FetchResult {
+pub struct FetchOutcome {
 	/// Stable, human-readable source identity without credentials or sensitive URL parameters.
 	pub source: String,
 
@@ -111,7 +111,7 @@ pub enum ResourceKind {
 // endregion: --- Types
 
 /// Result inspection
-impl FetchResult {
+impl FetchOutcome {
 	/// Returns whether this operation added, updated, or removed destination content.
 	pub fn has_changes(&self) -> bool {
 		self.stats.added > 0 || self.stats.updated > 0 || self.stats.removed > 0
@@ -139,7 +139,7 @@ pub(crate) enum FileOutcome {
 
 /// Result assembly
 #[allow(dead_code)]
-impl FetchResult {
+impl FetchOutcome {
 	/// Assembles entries for distinct validated paths and a credential-free source identity.
 	/// The caller supplies aggregate retrieved payload bytes, not a sum of reported file sizes.
 	pub(crate) fn from_report(
@@ -205,7 +205,7 @@ impl FetchedFile {
 // region:    --- Tests
 
 #[cfg(test)]
-#[path = "fetch_result_tests.rs"]
-mod tests;
+#[path = "fetch_outcome_tests.rs"]
+mod fetch_outcome_tests;
 
 // endregion: --- Tests

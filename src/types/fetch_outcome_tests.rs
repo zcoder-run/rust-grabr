@@ -140,8 +140,8 @@ fn test_fetch_result_from_report_upstream_removal_size() -> Result<()> {
 
 // region:    --- Test Support
 
-fn report(files: Vec<FetchedFile>, bytes_transferred: u64) -> FetchResult {
-	FetchResult::from_report(
+fn report(files: Vec<FetchedFile>, bytes_transferred: u64) -> FetchOutcome {
+	FetchOutcome::from_report(
 		"source".into(),
 		ResourceKind::LocalDir,
 		"destination".into(),

@@ -2,7 +2,7 @@
 mod test_support;
 
 use grabr::{
-	ConflictReason, Error, Event, EventError, FetchLocalParams, FetchOptions, FetchResult, FetchWebParams, FileStatus,
+	ConflictReason, Error, Event, EventError, FetchLocalParams, FetchOptions, FetchOutcome, FetchWebParams, FileStatus,
 	GrabrRx, GrabrTx, ResourceKind, WebStrategy, fetch_local, fetch_web, new_channel,
 };
 use simple_fs::SPath;
@@ -244,7 +244,7 @@ fn test_cross_source_fetch_lifecycle_delivery_is_best_effort() -> Result<()> {
 
 // region:    --- Test Support
 
-fn check_fetch_events(rx: &GrabrRx, report: Option<&FetchResult>) -> Result<grabr::InvocationId> {
+fn check_fetch_events(rx: &GrabrRx, report: Option<&FetchOutcome>) -> Result<grabr::InvocationId> {
 	let started = rx.try_recv()?.ok_or("Should receive a started event")?;
 	assert!(matches!(started, Event::FetchStarted { .. }));
 	let id = started.invocation_id();
@@ -469,11 +469,11 @@ impl Fixture {
 		Ok(())
 	}
 
-	fn fetch(&self, options: FetchOptions) -> grabr::Result<FetchResult> {
+	fn fetch(&self, options: FetchOptions) -> grabr::Result<FetchOutcome> {
 		self.fetch_with_events(options, None)
 	}
 
-	fn fetch_with_events(&self, options: FetchOptions, tx: Option<GrabrTx>) -> grabr::Result<FetchResult> {
+	fn fetch_with_events(&self, options: FetchOptions, tx: Option<GrabrTx>) -> grabr::Result<FetchOutcome> {
 		if let Some(url) = &self.url {
 			self.runtime.block_on(fetch_web(
 				FetchWebParams::new(url.as_str(), self.destination.clone()).with_options(options),

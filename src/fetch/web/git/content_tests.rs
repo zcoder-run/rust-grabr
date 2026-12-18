@@ -1,6 +1,6 @@
 use super::*;
 use crate::engine::{Content, GitSelection, SourceBinding, execute};
-use crate::{FetchOptions, FetchResult, FileStatus};
+use crate::{FetchOptions, FetchOutcome, FileStatus};
 use std::fs;
 use tempfile::{Builder, TempDir};
 use tokio::runtime::{Builder as RuntimeBuilder, Runtime};
@@ -196,7 +196,7 @@ impl Fixture {
 		kind: ResourceKind,
 		dest: &str,
 		options: FetchOptions,
-	) -> Result<FetchResult> {
+	) -> Result<FetchOutcome> {
 		let repository = Url::parse("https://example.test/project.git")?;
 		let selection = match (root, kind) {
 			(Some(root), ResourceKind::GitFile) => GitSelection::File(root),

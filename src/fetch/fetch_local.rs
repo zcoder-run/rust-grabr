@@ -5,7 +5,7 @@ use crate::engine::{Content, Operation, SourceFile};
 use crate::engine::{Destination, LocalSource, is_redirect};
 use crate::engine::{Discovery, FetchTarget, execute};
 use crate::engine::{RetrievalMetadata, SourceBinding};
-use crate::{Error, FetchLocalParams, FetchResult, GrabrTx, ResourceKind, Result};
+use crate::{Error, FetchLocalParams, FetchOutcome, GrabrTx, ResourceKind, Result};
 use simple_fs::{SPath, current_dir};
 use std::fs::{self, File, Metadata};
 use std::io::{self, Read};
@@ -17,7 +17,7 @@ use std::path::Path;
 /// walking a directory are skipped. Run this future on Tokio with time enabled if a
 /// timeout is configured.
 #[doc = include_str!("../../docs/rustdoc/fetch/local/fetch_local.md")]
-pub async fn fetch_local(params: FetchLocalParams, tx: Option<GrabrTx>) -> Result<FetchResult> {
+pub async fn fetch_local(params: FetchLocalParams, tx: Option<GrabrTx>) -> Result<FetchOutcome> {
 	let FetchLocalParams {
 		path,
 		dest_dir,
