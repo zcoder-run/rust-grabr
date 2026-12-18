@@ -1,4 +1,4 @@
-use grabr::{FetchWebParams, fetch_web};
+use grabr::{Event, FetchWebParams, fetch_web, new_channel};
 use simple_fs::ensure_dir;
 
 // const WEB_SITE: &str = "https://docs.rs/crate/genai/latest/json"; // for .zst
@@ -10,8 +10,19 @@ const OUT_DIR: &str = "examples/.out/c02-web-disp/";
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
 	ensure_dir(OUT_DIR)?;
 
-	let page = fetch_web(FetchWebParams::new(WEB_SITE, OUT_DIR).with_html_to_md(true), None).await?;
+	let (tx, mut rx) = new_channel()?;
+	let events = tokio::spawn(async move {
+		while let Ok(event) = rx.recv().await {
+			if let Event::Entry { entry, .. } = event {
+				println!("Entry:\n From: {}\n   To: {}", entry.source(), entry.dest_path());
+			}
+		}
+	});
 
-	println!("HTTP changes made: {}", page.has_changes());
+	let outcome = fetch_web(FetchWebParams::new(WEB_SITE, OUT_DIR).with_html_to_md(true), Some(tx)).await;
+	events.await?;
+	let outcome = outcome?;
+
+	println!("HTTP changes made: {:#?}", outcome);
 	Ok(())
 }

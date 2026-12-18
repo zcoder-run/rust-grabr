@@ -29,11 +29,15 @@ pub struct Entry {
 	pub file: crate::FetchedFile,
 }
 
-/// Destination access
+/// Accessors
 impl Entry {
+	pub fn source(&self) -> &str {
+		&self.source
+	}
+
 	/// Returns the full destination path. The path need not exist after synchronization.
 	pub fn dest_path(&self) -> simple_fs::SPath {
-		self.dest_dir.join(self.file.path.as_str())
+		self.dest_dir.join(&self.file.path)
 	}
 }
 
